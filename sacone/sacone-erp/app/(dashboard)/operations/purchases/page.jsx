@@ -13,6 +13,7 @@ import { documentHtml, purchaseDocument } from '../../../../lib/bill-document';
 import { loadDebitNote } from '../../../../lib/note-documents';
 import DebitNoteDialog from '../../../../components/notes/DebitNoteDialog';
 import PurchaseBillForm from '../../../../components/purchases/PurchaseBillForm';
+import PurchaseDocView from '../../../../components/purchases/PurchaseDocView';
 import { downloadCsv, toCsv } from '../../../../lib/csv';
 
 function money(n) {
@@ -107,6 +108,8 @@ export default function PurchasesPage() {
   const visibleTabs = useMemo(() => TABS.filter((t) => checkPermission(t.permission)), [checkPermission]);
   const [tab, setTab] = useState(visibleTabs[0]?.id || 'dashboard');
   const [docOpen, setDocOpen] = useState(null);
+  const [viewDoc, setViewDoc] = useState(null);
+  const [editNote, setEditNote] = useState(null);
   const [exporting, setExporting] = useState(false);
 
   const exportCsv = async () => {
@@ -417,11 +420,90 @@ Reason (optional):`);
     setError('');
     try {
       await apiRequest(`/api/purchases/bills/${b.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) });
+      setViewDoc(null);
       setMessage(`Purchase bill ${b.billNumber} deleted; stock and supplier balance reversed.`);
       loadTab(true);
     } catch (e) {
       setError(e.message);
     }
+  };
+
+  const deleteOrder = async (po) => {
+    if (!window.confirm(`Delete purchase order ${po.poNumber} for ${money(po.grandTotal)}? This cannot be undone.`)) return;
+    setError('');
+    try {
+      await apiRequest(`/api/purchases/orders/${po.id}`, { method: 'DELETE', body: JSON.stringify({}) });
+      setViewDoc(null);
+      setMessage(`Purchase order ${po.poNumber} deleted.`);
+      loadTab(true);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const editReturn = async (r) => {
+    setError('');
+    try {
+      setEditNote(await apiRequest(`/api/purchases/returns/${r.id}`));
+      setViewDoc(null);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const deleteReturn = async (r) => {
+    const number = r.noteNumber || r.returnNumber;
+    const reason = window.prompt(`Delete debit note ${number} for ${money(r.grandTotal)}?
+Its goods come back into stock and ${money(r.grandTotal)} goes back onto the supplier's balance${r.billNumber ? ` (and bill ${r.billNumber})` : ''}. This cannot be undone.
+
+Reason (optional):`);
+    if (reason === null) return;
+    setError('');
+    try {
+      await apiRequest(`/api/purchases/returns/${r.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) });
+      setViewDoc(null);
+      setMessage(`Debit note ${number} deleted; stock and supplier balance restored.`);
+      loadTab(true);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const canEditPo = (po) => !['received', 'closed', 'cancelled'].includes(po.status) && checkPermission('purchases.orders.edit');
+  const canDeletePo = (po) => !['partial', 'received', 'closed'].includes(po.status) && checkPermission('purchases.orders.delete');
+  const canChangeBill = (b) => isOwner && b.status !== 'cancelled';
+  const canChangeNote = (r) => isOwner && r.status !== 'cancelled';
+
+  /** Footer buttons of the View window: the same actions as the row. */
+  const viewActions = (kind) => (d) => {
+    const btn = 'btn-secondary';
+    const del = 'btn-secondary !text-red-600';
+    const print = <button type="button" className={btn} onClick={() => { setViewDoc(null); setDocOpen({ kind, id: d.id }); }}>Print / PDF</button>;
+    if (kind === 'order') {
+      return (
+        <>
+          {canDeletePo(d) && <button type="button" className={del} onClick={() => deleteOrder(d)}>🗑 Delete</button>}
+          {canEditPo(d) && <button type="button" className={btn} onClick={() => { setViewDoc(null); editPo(d); }}>✏ Edit</button>}
+          {print}
+        </>
+      );
+    }
+    if (kind === 'bill') {
+      return (
+        <>
+          {canChangeBill(d) && <button type="button" className={del} disabled={d.amountPaid > 0} onClick={() => deleteBill(d)}>🗑 Delete</button>}
+          {canChangeBill(d) && <button type="button" className={btn} onClick={() => { setViewDoc(null); editBill(d); }}>✏ Edit</button>}
+          {print}
+        </>
+      );
+    }
+    return (
+      <>
+        {canChangeNote(d) && <button type="button" className={del} onClick={() => deleteReturn(d)}>🗑 Delete</button>}
+        {canChangeNote(d) && <button type="button" className={btn} onClick={() => editReturn(d)}>✏ Edit</button>}
+        {print}
+      </>
+    );
   };
 
   const billFromPo = async (row) => {
@@ -624,7 +706,8 @@ Reason (optional):`);
                       <td className="px-4 py-3 text-right font-semibold">{money(po.grandTotal)}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-2">
-                          {!['received', 'closed', 'cancelled'].includes(po.status) && checkPermission('purchases.orders.edit') && (
+                          <button type="button" className={printButton} onClick={() => setViewDoc({ kind: 'order', id: po.id })}>👁 View</button>
+                          {canEditPo(po) && (
                             <button type="button" className={printButton} onClick={() => editPo(po)}>✏ Edit</button>
                           )}
                           <button type="button" className={printButton} onClick={() => setDocOpen({ kind: 'order', id: po.id })}>Print / PDF</button>
@@ -633,6 +716,9 @@ Reason (optional):`);
                           )}
                           {['sent', 'partial'].includes(po.status) && checkPermission('purchases.bills.create') && (
                             <button type="button" className="btn-primary" onClick={() => billFromPo(po)}>Receive / Bill</button>
+                          )}
+                          {canDeletePo(po) && (
+                            <button type="button" className={`${printButton} !text-red-600`} onClick={() => deleteOrder(po)} data-testid={`delete-po-${po.poNumber}`}>🗑 Delete</button>
                           )}
                         </div>
                       </td>
@@ -691,6 +777,7 @@ Reason (optional):`);
                       <td className="px-4 py-3 text-right">{money(b.amountPayable)}</td>
                       <td className="px-4 py-3 capitalize">{b.status}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <button type="button" className={`${printButton} mr-2`} onClick={() => setViewDoc({ kind: 'bill', id: b.id })} data-testid={`view-bill-${b.billNumber}`}>👁 View</button>
                         {isOwner && b.status !== 'cancelled' ? <button type="button" className={`${printButton} mr-2`} onClick={() => editBill(b)} title="Edit bill (admin)">✏ Edit</button> : null}
                         {isOwner && b.status !== 'cancelled' ? (
                           <button type="button" className={`${printButton} mr-2`} onClick={() => setRegistration(b, !b.isUnregistered)} title={b.isUnregistered ? 'Supplier is registered: GST at each item rate' : 'Supplier has no GSTIN: remove GST and input credit'}>
@@ -738,9 +825,17 @@ Reason (optional):`);
                       <td className="px-4 py-3">{r.returnDate}</td>
                       <td className="px-4 py-3 font-mono text-xs">{r.billNumber || <span className="font-sans text-slate-400">direct</span>}</td>
                       <td className="px-4 py-3 text-right">{money(r.grandTotal)}</td>
-                      <td className="px-4 py-3 text-right"><button type="button" className={printButton} onClick={() => setDocOpen({ kind: 'return', id: r.id })}>Print / PDF</button></td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <button type="button" className={`${printButton} mr-2`} onClick={() => setViewDoc({ kind: 'return', id: r.id })}>👁 View</button>
+                        {canChangeNote(r) && <button type="button" className={`${printButton} mr-2`} onClick={() => editReturn(r)}>✏ Edit</button>}
+                        <button type="button" className={printButton} onClick={() => setDocOpen({ kind: 'return', id: r.id })}>Print / PDF</button>
+                        {canChangeNote(r) && (
+                          <button type="button" className={`${printButton} ml-2 !text-red-600`} onClick={() => deleteReturn(r)} data-testid={`delete-note-${r.noteNumber || r.returnNumber}`}>🗑 Delete</button>
+                        )}
+                      </td>
                     </tr>
                   ))}
+                  {!returns.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No debit notes</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -861,6 +956,28 @@ Reason (optional):`);
             loadTab();
             setDocOpen({ kind: 'return', id: note.id });
           }}
+        />
+      )}
+
+      {editNote && (
+        <DebitNoteDialog
+          editNote={editNote}
+          onClose={() => setEditNote(null)}
+          onCreated={(note) => {
+            setEditNote(null);
+            setMessage(`Debit note ${note.noteNumber || note.returnNumber} updated: ${money(note.grandTotal)}.`);
+            loadTab(true);
+          }}
+        />
+      )}
+
+      {viewDoc && (
+        <PurchaseDocView
+          key={`${viewDoc.kind}-${viewDoc.id}`}
+          kind={viewDoc.kind}
+          id={viewDoc.id}
+          onClose={() => setViewDoc(null)}
+          actions={viewActions(viewDoc.kind)}
         />
       )}
 

@@ -101,6 +101,7 @@ function mapBill(row, items = []) {
     grandTotal: Number(row.grand_total || 0),
     amountPaid: Number(row.amount_paid || 0),
     amountPayable: Number(row.amount_payable || 0),
+    returnedAmount: Number(row.returned_amount || 0),
     status: row.status,
     isUnregistered: Boolean(row.is_unregistered),
     stockPosted: Boolean(row.stock_posted),
@@ -475,6 +476,27 @@ export class PurchaseRepository {
     db.transaction(() => {
       db.prepare('DELETE FROM supplier_bill_items WHERE bill_id = ?').run(id);
       db.prepare('DELETE FROM supplier_bills WHERE id = ?').run(id);
+    })();
+  }
+
+  /** Purchase bills made from a purchase order (any status). */
+  orderBillCount(id) {
+    return getDatabase().prepare('SELECT COUNT(*) AS n FROM supplier_bills WHERE purchase_order_id = ?').get(id).n;
+  }
+
+  deleteOrder(id) {
+    const db = getDatabase();
+    db.transaction(() => {
+      db.prepare('DELETE FROM purchase_order_items WHERE purchase_order_id = ?').run(id);
+      db.prepare('DELETE FROM purchase_orders WHERE id = ?').run(id);
+    })();
+  }
+
+  deleteReturn(id) {
+    const db = getDatabase();
+    db.transaction(() => {
+      db.prepare('DELETE FROM purchase_return_items WHERE return_id = ?').run(id);
+      db.prepare('DELETE FROM purchase_returns WHERE id = ?').run(id);
     })();
   }
 

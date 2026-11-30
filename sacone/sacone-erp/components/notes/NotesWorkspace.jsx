@@ -142,6 +142,21 @@ export default function NotesPage() {
       setError(e.message);
     }
   };
+  const removeDebit = async (n) => {
+    const reason = window.prompt(`Delete debit note ${n.noteNumber} for ${money(n.grandTotal)}?
+Its goods come back into stock and the amount goes back onto the supplier's balance. This cannot be undone.
+
+Reason (optional):`);
+    if (reason === null) return;
+    setError('');
+    try {
+      await apiRequest(`/api/purchases/returns/${n.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) });
+      setMessage(`Debit note ${n.noteNumber} deleted; stock and supplier balance restored.`);
+      load(true);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
   const edited = (note) => {
     setEditing(null);
     setMessage(`${spec.one} ${note.noteNumber || note.returnNumber} updated: ${money(note.grandTotal)}.`);
@@ -257,6 +272,9 @@ export default function NotesPage() {
                       <button type="button" className="btn-secondary !min-h-0 mr-2 whitespace-nowrap !px-3 !py-1.5 text-xs" onClick={() => startEdit(n)}>✏ Edit</button>
                     )}
                     <button type="button" className="btn-secondary !min-h-0 whitespace-nowrap !px-3 !py-1.5 text-xs" onClick={() => setOpenId(n.id)}>Print / Share</button>
+                    {isOwner && kind === 'debit' && n.status !== 'cancelled' && (
+                      <button type="button" className="btn-secondary !min-h-0 ml-2 whitespace-nowrap !px-3 !py-1.5 text-xs !text-red-600" onClick={() => removeDebit(n)}>🗑 Delete</button>
+                    )}
                   </td>
                 </tr>
               ))}

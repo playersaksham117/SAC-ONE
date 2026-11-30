@@ -59,6 +59,16 @@ purchaseRouter.put('/returns/:id', asyncHandler(async (req, res) => {
   sendSuccess(res, purchaseService.updateReturn(req.params.id, req.body || {}, req.actor, req));
 }));
 
+// Owner only: delete a debit note (goods back in stock, payable and bill balance restored).
+purchaseRouter.delete('/returns/:id', asyncHandler(async (req, res) => {
+  sendSuccess(res, purchaseService.deleteReturn(req.params.id, req.body || {}, req.actor, req));
+}));
+
+// Delete a purchase order nothing is billed against.
+purchaseRouter.delete('/orders/:id', asyncHandler(async (req, res) => {
+  sendSuccess(res, purchaseService.deleteOrder(req.params.id, req.body || {}, req.actor, req));
+}));
+
 purchaseRouter.get('/bills/:id', asyncHandler(async (req, res) => {
   sendSuccess(res, purchaseService.getBill(req.params.id, req.actor));
 }));

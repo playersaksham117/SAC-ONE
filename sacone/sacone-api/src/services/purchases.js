@@ -379,6 +379,29 @@ export class PurchaseService {
     return po;
   }
 
+  /** Delete a purchase order nothing has been received against (kept in the audit log). */
+  deleteOrder(id, { reason } = {}, actor, req) {
+    authService.checkPermission(actor.permissions, 'purchases.orders.delete');
+    const po = purchaseRepo.findOrderById(id);
+    if (!po) throw new AppError('Purchase order not found', 404);
+    if (purchaseRepo.orderBillCount(id) || po.items.some((i) => Number(i.receivedQty) > 0)) {
+      throw new AppError('Goods are billed against this order; delete that purchase bill first.', 400, 'ORDER_HAS_BILLS');
+    }
+    purchaseRepo.deleteOrder(id);
+    auditRepo.create({
+      userId: actor.user.id,
+      userName: actor.user.fullName,
+      action: 'delete',
+      module: 'purchases',
+      recordType: 'purchase_order',
+      recordId: id,
+      previousValue: po,
+      newValue: { deleted: true, reason: reason || null },
+      ...getRequestMeta(req),
+    });
+    return { id, poNumber: po.poNumber, deleted: true };
+  }
+
   parsePriceList(data, actor) {
     authService.checkPermission(actor.permissions, 'purchases.price_lists.create');
     if (!data.csv?.trim()) throw new AppError('CSV content is required', 400);
@@ -867,6 +890,41 @@ export class PurchaseService {
       previousValue: old, newValue: updated, ...getRequestMeta(req),
     });
     return updated;
+  }
+
+  /** Owner only: delete a debit note. Goods come back into stock, the payable and the bill balance are restored. */
+  deleteReturn(id, { reason } = {}, actor, req) {
+    authService.checkPermission(actor.permissions, 'purchases.returns.create');
+    if (!isFirmAdmin(actor.user)) throw new AppError('Only the firm admin or the group owner can delete debit notes', 403, 'OWNER_ONLY');
+    const old = purchaseRepo.findReturnById(id);
+    if (!old) throw new AppError('Debit note not found', 404);
+    const number = old.noteNumber || old.returnNumber;
+
+    getDatabase().transaction(() => {
+      if (old.status === 'completed') {
+        for (const line of old.items) {
+          inventoryMovementService.createMovement({
+            movementType: MOVEMENT_TYPES.PURCHASE,
+            productId: line.productId,
+            warehouseId: old.warehouseId,
+            quantity: line.quantity,
+            referenceType: 'purchase_return_delete',
+            referenceId: old.id,
+            reason: `Deleted debit note ${number}${reason ? `: ${reason}` : ''}`,
+          }, actor, req, { skipPermissionCheck: true });
+        }
+        supplierRepo.adjustPayable(old.supplierId, old.grandTotal);
+        if (old.billId && old.adjustedAmount > 0) purchaseRepo.applyBillReturn(old.billId, -old.adjustedAmount);
+      }
+      purchaseRepo.deleteReturn(old.id);
+    })();
+
+    auditRepo.create({
+      userId: actor.user.id, userName: actor.user.fullName,
+      action: 'delete', module: 'purchases', recordType: 'purchase_return', recordId: id,
+      previousValue: old, newValue: { deleted: true, reason: reason || null }, ...getRequestMeta(req),
+    });
+    return { id, noteNumber: number, deleted: true };
   }
 
   /** Lines, bill matching, warehouse and totals of a debit note (new or edited). */
