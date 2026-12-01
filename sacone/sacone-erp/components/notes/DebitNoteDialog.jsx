@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { gstMinus } from '../../lib/gst-entry';
 import { money } from '../../lib/bill-document';
 import { LoadingState } from '../ui';
 import { SupplierPicker } from '../purchases/PurchaseBillForm';
@@ -294,7 +295,7 @@ export default function DebitNoteDialog({ onClose, onCreated, supplierId: initia
                     </td>
                     <td className="py-2 pr-2 font-mono text-xs">{l.hsnCode || '—'}</td>
                     <td className="py-2 pr-2"><input type="number" min="0" step="any" className="input-field !min-h-0 w-24 !py-1.5 text-right" value={l.quantity} onChange={(e) => updateLine(idx, { quantity: e.target.value })} aria-label={`Quantity of ${l.productLabel}`} /></td>
-                    <td className="py-2 pr-2"><input type="number" min="0" step="0.01" className="input-field !min-h-0 w-28 !py-1.5 text-right" value={l.unitPrice} onChange={(e) => updateLine(idx, { unitPrice: e.target.value })} aria-label={`Rate of ${l.productLabel}`} /></td>
+                    <td className="py-2 pr-2"><input {...gstMinus((v) => updateLine(idx, { unitPrice: String(v) }), l.gstPercentage)} type="number" min="0" step="0.01" className="input-field !min-h-0 w-28 !py-1.5 text-right" value={l.unitPrice} onChange={(e) => updateLine(idx, { unitPrice: e.target.value })} aria-label={`Rate of ${l.productLabel}`} /></td>
                     <td className="py-2 pr-2"><input type="number" min="0" step="0.01" className="input-field !min-h-0 w-20 !py-1.5 text-right" value={l.gstPercentage} onChange={(e) => updateLine(idx, { gstPercentage: e.target.value })} aria-label={`GST % of ${l.productLabel}`} /></td>
                     <td className="py-2 pr-2 text-right tabular-nums text-slate-500">{l.total > 0 ? money(l.total - l.taxable) : '—'}</td>
                     <td className="py-2 pr-2 text-right font-semibold tabular-nums">{l.total > 0 ? money(l.total) : '—'}</td>

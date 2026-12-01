@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { gstMinus } from '../../lib/gst-entry';
 import { useAuth } from '../../lib/auth-context';
 import { Alert, LoadingState, Modal } from '../ui';
 import { accountLabel, defaultAccountFor } from '../../lib/accounts';
@@ -57,6 +58,7 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
             productId: i.productId,
             name: i.productName || i.name,
             sku: i.sku,
+            gst: i.gstPercentage ?? i.gstRate,
             hsnCode: i.hsnCode || '',
             quantity: i.quantity,
             unitPrice: i.unitPrice,
@@ -113,7 +115,7 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
   const removeItem = (idx) => setForm((f) => ({ ...f, items: f.items.filter((_, i) => i !== idx) }));
   const addItem = (p) => {
     if (!p) return;
-    setForm((f) => ({ ...f, items: [...f.items, { productId: p.id, name: p.name, sku: p.sku, hsnCode: p.hsnCode || '', quantity: 1, unitPrice: p.retailPrice ?? p.sellingPrice, discountAmount: 0, serials: '', description: '', cost: '' }] }));
+    setForm((f) => ({ ...f, items: [...f.items, { productId: p.id, name: p.name, sku: p.sku, hsnCode: p.hsnCode || '', quantity: 1, unitPrice: p.retailPrice ?? p.sellingPrice, discountAmount: 0, serials: '', description: '', cost: '', gst: p.gstPercentage }] }));
   };
   const inBill = useMemo(() => (form?.items || []).reduce((m, it) => ({ ...m, [it.productId]: (m[it.productId] || 0) + (Number(it.quantity) || 0) }), {}), [form?.items]);
 
@@ -215,7 +217,7 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
                         value={it.serials} onChange={(e) => setItem(idx, { serials: e.target.value })} />
                       {canSeeCost && (
                         <label className="mt-1 flex items-center gap-2 text-xs text-slate-500">Cost to us ₹ (whole line, before GST)
-                          <input type="number" min="0" step="0.01" className="input-field !min-h-0 w-28 !py-1 text-xs" value={it.cost ?? ''} placeholder="not entered"
+                          <input {...gstMinus((v) => setItem(idx, { cost: String(v) }), it.gst)} type="number" min="0" step="0.01" className="input-field !min-h-0 w-28 !py-1 text-xs" value={it.cost ?? ''} placeholder="not entered"
                             onChange={(e) => setItem(idx, { cost: e.target.value })} />
                         </label>
                       )}
@@ -232,7 +234,7 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
                       />
                     </td>
                     <td className="px-3 py-2"><input type="number" min="0" step="any" className="input-field" value={it.quantity} onChange={(e) => setItem(idx, { quantity: e.target.value })} /></td>
-                    <td className="px-3 py-2"><input type="number" min="0" step="0.01" className="input-field" value={it.unitPrice} onChange={(e) => setItem(idx, { unitPrice: e.target.value })} /></td>
+                    <td className="px-3 py-2"><input {...gstMinus((v) => setItem(idx, { unitPrice: String(v) }), it.gst)} type="number" min="0" step="0.01" className="input-field" value={it.unitPrice} onChange={(e) => setItem(idx, { unitPrice: e.target.value })} /></td>
                     <td className="px-3 py-2"><input type="number" min="0" step="0.01" className="input-field" value={it.discountAmount} onChange={(e) => setItem(idx, { discountAmount: e.target.value })} /></td>
                     <td className="px-3 py-2"><button type="button" className="text-red-600 hover:underline" aria-label="Remove item" onClick={() => removeItem(idx)}>✕</button></td>
                   </tr>

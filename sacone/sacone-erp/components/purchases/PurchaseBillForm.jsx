@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { gstMinus } from '../../lib/gst-entry';
 import { amountInWords } from '../../lib/bill-document';
 import { Alert } from '../ui';
 
@@ -378,7 +379,7 @@ export default function PurchaseBillForm({
                           onChange={(e) => update(idx, { quantity: num(e.target.value) })} onFocus={(e) => e.target.select()} aria-label={`Quantity of ${l.productLabel}`} data-testid={`pb-qty-${i}`} />
                       </LineField>
                       <LineField label="Rate ₹">
-                        <input type="number" step="0.01" min="0" className={NUM_INPUT} value={l.unitPrice}
+                        <input {...gstMinus((v) => update(idx, { unitPrice: v }), !order && form.unregistered ? 0 : l.gstPercentage)} type="number" step="0.01" min="0" className={NUM_INPUT} value={l.unitPrice}
                           onChange={(e) => update(idx, { unitPrice: num(e.target.value) })} onFocus={(e) => e.target.select()} aria-label={`Rate of ${l.productLabel}`} data-testid={`pb-rate-${i}`} />
                       </LineField>
                       <LineField label="Disc %" hint={!order && Number(l.discountPercent) > 0 ? `Net rate ${money(Math.round(Number(l.unitPrice || 0) * (1 - Math.min(100, Number(l.discountPercent)) / 100) * 100) / 100)}` : null}>

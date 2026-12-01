@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiDownload, apiRequest } from '../../../../lib/api';
+import { gstMinus } from '../../../../lib/gst-entry';
 import { useLiveRefresh } from '../../../../lib/live';
 import { useAuth, RequirePermission } from '../../../../lib/auth-context';
 import PageHeader, { Alert, LoadingState, Modal, StatusBadge } from '../../../../components/ui';
@@ -1056,12 +1057,12 @@ export default function ProductsPage() {
                   </div>
                   <div>
                     <label className="label">Retail Price</label>
-                    <input type="number" step="0.01" className="input-field" value={form.retailPrice} onChange={(e) => setForm({ ...form, retailPrice: e.target.value })} data-testid="product-retail-price" />
+                    <input {...gstMinus((v) => setForm((f) => ({ ...f, retailPrice: String(v) })), form.gstPercentage)} type="number" step="0.01" className="input-field" value={form.retailPrice} onChange={(e) => setForm({ ...form, retailPrice: e.target.value })} data-testid="product-retail-price" />
                     <p className="mt-1 text-xs text-slate-500">Billed by default (before GST)</p>
                   </div>
                   <div>
                     <label className="label">Minimum Selling Price</label>
-                    <input type="number" step="0.01" className="input-field" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} data-testid="product-min-price" />
+                    <input {...gstMinus((v) => setForm((f) => ({ ...f, sellingPrice: String(v) })), form.gstPercentage)} type="number" step="0.01" className="input-field" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} data-testid="product-min-price" />
                     <p className="mt-1 text-xs text-slate-500">Lowest rate allowed after discount</p>
                     {Number(form.retailPrice) > 0 && Number(form.retailPrice) < Number(form.sellingPrice) ? (
                       <p className="mt-1 text-xs font-medium text-rose-600">Retail price is below the minimum</p>
@@ -1069,7 +1070,7 @@ export default function ProductsPage() {
                   </div>
                   <div>
                     <label className="label">Purchase Price</label>
-                    <input type="number" step="0.01" className="input-field" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} />
+                    <input {...gstMinus((v) => setForm((f) => ({ ...f, purchasePrice: String(v) })), form.gstPercentage)} type="number" step="0.01" className="input-field" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} />
                   </div>
                 </div>
                 {form.itemType !== 'service' && (

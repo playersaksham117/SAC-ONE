@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../../../lib/api';
+import { gstMinus } from '../../../../lib/gst-entry';
 import { useLiveRefresh } from '../../../../lib/live';
 import { useAuth, RequirePermission } from '../../../../lib/auth-context';
 import PageHeader, { Alert, LoadingState } from '../../../../components/ui';
@@ -176,7 +177,7 @@ function OpeningStock({ onDone, onError }) {
                     <input type="number" min="0" step="any" className="input-field w-24 text-right" value={entries[p.id]?.quantity ?? ''} onChange={(e) => set(p.id, 'quantity', e.target.value)} placeholder="0" />
                   </td>
                   <td className="px-4 py-2 text-right">
-                    <input type="number" min="0" step="any" className="input-field w-28 text-right" value={entries[p.id]?.unitCost ?? ''} onChange={(e) => set(p.id, 'unitCost', e.target.value)} placeholder={p.purchasePrice ? String(p.purchasePrice) : 'cost'} />
+                    <input {...gstMinus((v) => set(p.id, 'unitCost', String(v)), p.gstPercentage)} type="number" min="0" step="any" className="input-field w-28 text-right" value={entries[p.id]?.unitCost ?? ''} onChange={(e) => set(p.id, 'unitCost', e.target.value)} placeholder={p.purchasePrice ? String(p.purchasePrice) : 'cost'} />
                   </td>
                 </tr>
               ))}

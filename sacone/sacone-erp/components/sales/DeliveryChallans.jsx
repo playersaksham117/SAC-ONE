@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { gstMinus } from '../../lib/gst-entry';
 import { useAuth } from '../../lib/auth-context';
 import { printHtml } from '../../lib/bill-document';
 import PageHeader, { Alert, LoadingState, Modal } from '../ui';
@@ -255,7 +256,7 @@ export default function DeliveryChallans() {
               <div key={i} className="mb-2 grid gap-2 md:grid-cols-[2fr_90px_110px_2fr_auto]">
                 <ProductSelect value={l.productId} onChange={(id) => setLine(i, { productId: id })} placeholder="Search product: name, SKU, barcode" testId={`challan-product-${i}`} />
                 <input className="input-field" type="number" min="0.001" step="any" placeholder="Qty" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
-                <input className="input-field" type="number" min="0" step="0.01" placeholder="Rate" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} />
+                <input {...gstMinus((v) => setLine(i, { rate: String(v) }), products.find((p) => p.id === l.productId)?.gstPercentage)} className="input-field" type="number" min="0" step="0.01" placeholder="Rate" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} />
                 <input className="input-field" placeholder="Description (optional)" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />
                 <button type="button" className="btn-secondary !px-3" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, k) => k !== i) : ls))}>×</button>
               </div>

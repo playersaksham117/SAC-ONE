@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, getApiBase, getToken } from '../../lib/api';
+import { gstMinus } from '../../lib/gst-entry';
 import { Alert, Modal } from '../ui';
 import { openWhatsAppShare, openMailtoFallback } from '../../lib/document-share';
 
@@ -90,6 +91,7 @@ export default function QuotationPanel({ bootstrap, checkPermission, onMessage, 
 
   useEffect(() => {
     if (!cart.length) { setTotals(null); return; }
+    if (cart.some((c) => c.unitPrice === '' || Number(c.unitPrice) < 0)) return undefined; // a price still being typed
     const t = setTimeout(() => {
       apiRequest('/api/pos/quotations/preview', {
         method: 'POST',
@@ -475,8 +477,9 @@ export default function QuotationPanel({ bootstrap, checkPermission, onMessage, 
                       onChange={(e) => setCart((p) => p.map((c) => c.productId === line.productId ? { ...c, quantity: Number(e.target.value) } : c))} />
                   </td>
                   <td className="px-3 py-2">
-                    <input className="input-field w-24" type="number" min="0" value={line.unitPrice}
-                      onChange={(e) => setCart((p) => p.map((c) => c.productId === line.productId ? { ...c, unitPrice: Number(e.target.value) } : c))} />
+                    <input {...gstMinus((v) => setCart((p) => p.map((c) => c.productId === line.productId ? { ...c, unitPrice: v } : c)), line.gstPercentage)}
+                      className="input-field w-24" type="number" min="0" value={line.unitPrice}
+                      onChange={(e) => setCart((p) => p.map((c) => c.productId === line.productId ? { ...c, unitPrice: e.target.value === '' ? '' : Number(e.target.value) } : c))} />
                   </td>
                   <td className="px-3 py-2">
                     <input className="input-field w-16" type="number" min="0" max="100" value={line.discountPercent}
