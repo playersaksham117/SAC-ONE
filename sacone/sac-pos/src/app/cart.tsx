@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatMoney, formatQty, round2 } from '../domain/money';
-import { billDiscountExclGst, billDiscountInclGst, exclGst, inclGst } from '../domain/tax';
+import { basicFromMinus, billDiscountExclGst, billDiscountInclGst, exclGst, inclGst } from '../domain/tax';
 import type { CartLine } from '../domain/types';
 import { validateLine } from '../domain/validation';
 import { useCartTotals } from '../lib/useCartTotals';
@@ -20,8 +20,19 @@ import {
 } from '../ui/components';
 import { goBack } from '../lib/nav';
 
-function NumberInput({ value, onCommit, label, testID }: { value: number; onCommit: (v: number) => void; label: string; testID?: string }) {
+/**
+ * `minusGst` (a price box before GST): "-100" is taken as incl. GST and cut to the price before GST
+ * at that rate (84.75 at 18%); the keypad then has a minus key.
+ */
+function NumberInput({ value, onCommit, label, testID, minusGst }: {
+  value: number; onCommit: (v: number) => void; label: string; testID?: string; minusGst?: number | null;
+}) {
   const [text, setText] = useState(String(value));
+  const commit = () => {
+    const basic = minusGst !== undefined ? basicFromMinus(text, minusGst) : null;
+    if (basic !== null) setText(String(basic));
+    onCommit(basic ?? (Number(text.replace(/[^0-9.]/g, '')) || 0));
+  };
   return (
     <View style={{ flex: 1 }}>
       <Text style={{ fontSize: font.xs, color: colors.textMuted, marginBottom: 4, fontWeight: '600' }}>{label}</Text>
@@ -29,9 +40,9 @@ function NumberInput({ value, onCommit, label, testID }: { value: number; onComm
         testID={testID}
         value={text}
         onChangeText={setText}
-        onBlur={() => onCommit(Number(text.replace(/[^0-9.]/g, '')) || 0)}
-        onSubmitEditing={() => onCommit(Number(text.replace(/[^0-9.]/g, '')) || 0)}
-        keyboardType="decimal-pad"
+        onBlur={commit}
+        onSubmitEditing={commit}
+        keyboardType={minusGst !== undefined ? 'numeric' : 'decimal-pad'}
         style={{ height: 40, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: 10, color: colors.text, backgroundColor: colors.surface }}
       />
     </View>
@@ -128,7 +139,7 @@ export function LineRow({ line, canOverride, canCost, quick = false }: { line: C
             </>
           ) : (
             <>
-              <NumberInput label="Unit price (excl. GST)" value={line.unitPrice} onCommit={(v) => updateLine(lineKey(line), { unitPrice: v })} />
+              <NumberInput key={`u${line.unitPrice}`} label="Unit price (excl. GST) · -amount = incl. GST" value={line.unitPrice} minusGst={line.gstRate} onCommit={(v) => updateLine(lineKey(line), { unitPrice: v })} testID={`unit-${line.productId}`} />
               <NumberInput label="Line discount ₹" value={line.discountAmount} onCommit={(v) => updateLine(lineKey(line), { discountAmount: v })} />
             </>
           )}

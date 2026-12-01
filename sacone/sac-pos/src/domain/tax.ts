@@ -109,6 +109,20 @@ export function lineRefundValue(line: ComputedLine, qty: number): number {
 const round4 = (n: number): number => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 const factor = (gstRate: number) => 1 + (Number(gstRate) || 0) / 100;
 
+/**
+ * Minus shortcut for a price box that holds the price before GST: "-100" is an amount incl. GST,
+ * cut to the price before GST at the line's GST rate and rounded to paise (-100 at 18% → 84.75).
+ * 18% when the rate is not known. Null when the text is not a minus amount.
+ */
+export function basicFromMinus(text: string, gstRate?: number | null): number | null {
+  const t = String(text ?? '').trim();
+  if (!t.startsWith('-')) return null;
+  const incl = Number(t.slice(1).replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(incl) || incl <= 0) return null;
+  const rate = gstRate == null || !Number.isFinite(Number(gstRate)) || Number(gstRate) < 0 ? 18 : Number(gstRate);
+  return round2(incl / (1 + rate / 100));
+}
+
 /** Price before GST → price incl. GST, as shown on a Quick Bill. */
 export function inclGst(price: number, gstRate: number): number {
   return round2((Number(price) || 0) * factor(gstRate));

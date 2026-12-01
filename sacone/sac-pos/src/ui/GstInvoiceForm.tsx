@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { LineRow } from '../app/cart';
 import { formatMoney, formatQty } from '../domain/money';
+import { basicFromMinus } from '../domain/tax';
 import type { CartLine, ComputedLine, Product } from '../domain/types';
 import { validateLine } from '../domain/validation';
 import { INDIA_STATES } from '../lib/indiaPlaces';
@@ -31,10 +32,17 @@ const today = () => new Date().toLocaleDateString('en-IN', { day: '2-digit', mon
 const num = (t: string) => Number(t.replace(/[^0-9.]/g, '')) || 0;
 
 /** A number cell that commits on blur / Enter (re-mounted by its key when the value changes). */
-function Cell({ value, onCommit, width, label, editable = true, testID }: {
+function Cell({ value, onCommit, width, label, editable = true, testID, minusGst }: {
   value: number; onCommit: (v: number) => void; width: number; label: string; editable?: boolean; testID?: string;
+  /** a price before GST: "-100" is incl. GST, cut to the price before GST at this rate */
+  minusGst?: number | null;
 }) {
   const [text, setText] = useState(String(value));
+  const commit = () => {
+    const basic = minusGst !== undefined ? basicFromMinus(text, minusGst) : null;
+    if (basic !== null) setText(String(basic));
+    onCommit(basic ?? num(text));
+  };
   if (!editable) return <Text style={[cellText, { width, textAlign: 'right' }]}>{formatQty(value)}</Text>;
   return (
     <TextInput
@@ -42,9 +50,9 @@ function Cell({ value, onCommit, width, label, editable = true, testID }: {
       testID={testID}
       value={text}
       onChangeText={setText}
-      onBlur={() => onCommit(num(text))}
-      onSubmitEditing={() => onCommit(num(text))}
-      keyboardType="decimal-pad"
+      onBlur={commit}
+      onSubmitEditing={commit}
+      keyboardType={minusGst !== undefined ? 'numeric' : 'decimal-pad'}
       selectTextOnFocus
       style={{ width, height: 34, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: 6, textAlign: 'right', color: colors.text, backgroundColor: colors.surface, fontSize: font.sm }}
     />
@@ -118,7 +126,7 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
         <Cell key={`q${line.quantity}`} width={W.qty} label={`Quantity of ${line.name}`} value={line.quantity} onCommit={(v) => setQty(lineKey(line), v)} testID={`inv-qty-${lineKey(line)}`} />
         {compact ? null : <Text style={[cellText, { width: W.unit, color: colors.textMuted }]} numberOfLines={1}>{line.unit}</Text>}
         {canOverride
-          ? <Cell key={`r${line.unitPrice}`} width={W.rate} label={`Rate of ${line.name}`} value={line.unitPrice} onCommit={(v) => updateLine(lineKey(line), { unitPrice: v })} testID={`inv-rate-${line.productId}`} />
+          ? <Cell key={`r${line.unitPrice}`} width={W.rate} label={`Rate of ${line.name}`} value={line.unitPrice} minusGst={line.gstRate} onCommit={(v) => updateLine(lineKey(line), { unitPrice: v })} testID={`inv-rate-${line.productId}`} />
           : <Text style={[cellText, { width: W.rate, textAlign: 'right' }]}>{formatMoney(line.unitPrice)}</Text>}
         {canOverride
           ? <Cell key={`d${line.discountAmount}`} width={W.disc} label={`Discount on ${line.name}`} value={line.discountAmount} onCommit={(v) => updateLine(lineKey(line), { discountAmount: v })} testID={`inv-disc-${line.productId}`} />
