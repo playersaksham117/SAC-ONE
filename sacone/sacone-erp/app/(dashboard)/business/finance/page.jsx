@@ -438,7 +438,7 @@ export default function BankingPage() {
             </SectionCard>
             <SectionCard title="Supplier Payments">
               <p className="text-sm text-slate-600 mb-3">Record payments to suppliers against purchase bills or as advances.</p>
-              <a className="btn-primary inline-flex" href="/operations/purchases">Open Purchases → Payment Vouchers</a>
+              <a className="btn-primary inline-flex" href="/operations/sales?view=purchases&tab=payments">Open Sales & Purchase → Payment Vouchers</a>
             </SectionCard>
           </div>
         )}

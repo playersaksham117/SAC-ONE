@@ -216,6 +216,86 @@ export class DashboardService {
     };
   }
 
+  /**
+   * Purchases for the same dates as the sales dashboard: bills (by bill date), input GST,
+   * debit notes, what is owed now, open orders, a trend on the same buckets, top suppliers.
+   */
+  purchases(query, actor) {
+    authService.checkPermission(actor.permissions, 'purchases.bills.view');
+    const db = getDatabase();
+    const { from, to, days, prevFrom, prevTo } = range(query);
+    const BILL = "b.status != 'cancelled' AND substr(b.bill_date, 1, 10) BETWEEN ? AND ?";
+    const totals = (a, c) => {
+      const b = db.prepare(`
+        SELECT COUNT(*) bills, COALESCE(SUM(b.grand_total),0) total, COALESCE(SUM(b.gst_amount),0) gst,
+          COALESCE(SUM(b.grand_total - b.gst_amount),0) taxable, COUNT(DISTINCT b.supplier_id) suppliers
+        FROM supplier_bills b WHERE ${BILL}`).get(a, c);
+      const r = db.prepare(`
+        SELECT COUNT(*) n, COALESCE(SUM(pr.grand_total),0) total, COALESCE(SUM(pr.gst_amount),0) gst
+        FROM purchase_returns pr WHERE pr.status != 'cancelled' AND substr(pr.return_date, 1, 10) BETWEEN ? AND ?`).get(a, c);
+      return {
+        bills: num(b.bills),
+        purchases: r2(b.total),
+        taxable: r2(b.taxable),
+        inputGst: r2(num(b.gst) - num(r.gst)),
+        debitNotes: r2(r.total),
+        debitNoteCount: num(r.n),
+        netPurchases: r2(num(b.total) - num(r.total)),
+        suppliers: num(b.suppliers),
+      };
+    };
+    const now = totals(from, to);
+    const before = totals(prevFrom, prevTo);
+    const live = db.prepare(`
+      SELECT
+        (SELECT COALESCE(SUM(outstanding_payable),0) FROM suppliers) payable,
+        (SELECT COUNT(*) FROM supplier_bills WHERE status IN ('open','partial') AND amount_payable > 0.009) pendingBills,
+        (SELECT COUNT(*) FROM supplier_bills WHERE status IN ('open','partial') AND amount_payable > 0.009
+            AND due_date IS NOT NULL AND due_date != '' AND due_date < ?) overdueBills,
+        (SELECT COUNT(*) FROM purchase_orders WHERE status IN ('draft','sent','partial')) openOrders`).get(istToday());
+    const kpis = {
+      ...now,
+      payable: r2(live.payable),
+      pendingBills: num(live.pendingBills),
+      overdueBills: num(live.overdueBills),
+      openOrders: num(live.openOrders),
+      changes: Object.fromEntries(['purchases', 'bills', 'inputGst', 'debitNotes', 'netPurchases']
+        .map((k) => [k, change(now[k], before[k])])),
+    };
+
+    // same buckets as the sales trend: daily up to 62 days, else monthly
+    const monthly = days > 62;
+    const bucket = monthly ? 'substr(b.bill_date, 1, 7)' : 'substr(b.bill_date, 1, 10)';
+    const byKey = Object.fromEntries(db.prepare(`
+      SELECT ${bucket} k, COUNT(*) bills, COALESCE(SUM(b.grand_total),0) total
+      FROM supplier_bills b WHERE ${BILL} GROUP BY k`).all(from, to).map((r) => [r.k, r]));
+    const keys = [];
+    if (monthly) {
+      for (let m = from.slice(0, 7); m <= to.slice(0, 7);) {
+        keys.push(m);
+        const [y, mo] = m.split('-').map(Number);
+        m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+      }
+    } else {
+      for (let d = from; d <= to; d = addDays(d, 1)) keys.push(d);
+    }
+    const trend = keys.map((k) => ({ key: k, purchases: r2(byKey[k]?.total), bills: num(byKey[k]?.bills) }));
+
+    const topSuppliers = db.prepare(`
+      SELECT s.id, s.name, s.code, COUNT(b.id) bills, COALESCE(SUM(b.grand_total),0) total, s.outstanding_payable payable
+      FROM supplier_bills b JOIN suppliers s ON s.id = b.supplier_id
+      WHERE ${BILL} GROUP BY s.id ORDER BY total DESC LIMIT 20`).all(from, to)
+      .map((r) => ({ id: r.id, name: r.name, code: r.code, bills: num(r.bills), total: r2(r.total), payable: r2(r.payable) }));
+    const recent = db.prepare(`
+      SELECT b.id, b.bill_number number, b.supplier_invoice_number invoice, b.bill_date at, s.name supplier,
+        b.grand_total total, b.amount_payable due, b.status
+      FROM supplier_bills b LEFT JOIN suppliers s ON s.id = b.supplier_id
+      WHERE b.status != 'cancelled' ORDER BY b.bill_date DESC, b.created_at DESC LIMIT 6`).all()
+      .map((r) => ({ ...r, total: r2(r.total), due: r2(r.due) }));
+
+    return { range: { from, to, days, prevFrom, prevTo, bucket: monthly ? 'month' : 'day' }, kpis, trend, topSuppliers, recent };
+  }
+
   inventory(query, actor) {
     authService.checkPermission(actor.permissions, 'inventory.stock.view');
     const db = getDatabase();

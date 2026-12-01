@@ -501,7 +501,7 @@ export default function BankImportPanel({ accounts = [], categories = {}, onMess
                         {t.voucherId && (
                           <a
                             className="btn-secondary !px-2 !py-1 text-xs"
-                            href={t.voucherType === 'customer_receipt' ? '/business/crm' : '/operations/purchases'}
+                            href={t.voucherType === 'customer_receipt' ? '/business/crm' : '/operations/sales?view=purchases&tab=payments'}
                           >
                             Voucher
                           </a>

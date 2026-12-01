@@ -15,8 +15,11 @@ const METHOD = { cash: 'Cash', upi: 'UPI', card: 'Card', bank: 'Bank', credit: '
 const DOC = { tax_invoice: 'GST invoice', cash_invoice: 'Cash invoice', quick_bill: 'Quick Bill' };
 const when = (iso) => new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-/** Sales dashboard: KPIs vs the previous period, trend, payment mix, products, customers, hours. */
-export default function SalesDashboard() {
+/**
+ * Sales dashboard: KPIs vs the previous period, trend, payment mix, products, customers, hours.
+ * `extra(range, data)` adds a section under it for the same dates (the purchase half).
+ */
+export default function SalesDashboard({ extra = null }) {
   const [range, setRange] = useStoredRange('sacone.dash.sales');
   const [warehouses, setWarehouses] = useState([]);
   const [data, setData] = useState(null);
@@ -59,6 +62,13 @@ export default function SalesDashboard() {
 
       {!data && loading ? <DashboardSkeleton /> : data && (
         <>
+          {extra && (
+            <div className="flex items-center gap-2">
+              <span className="text-lg" aria-hidden>🧾</span>
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">Sales</h2>
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div className="col-span-2"><Kpi label="Net sales" value={inr(k.netSales)} change={c.netSales} sub={vsText} tone="indigo" icon="₹" /></div>
             <Kpi label="Bills" value={qtyFmt(k.bills)} change={c.bills} sub={`${qtyFmt(k.units)} units`} tone="sky" icon="🧾" />
@@ -270,6 +280,7 @@ export default function SalesDashboard() {
               </ChartCard>
             </div>
           </div>
+          {extra ? extra(range, data) : null}
           <p className="text-xs text-slate-400">Net sales = bills (incl. GST) − credit notes in the period. Profit is estimated from each item&apos;s purchase price (or the cost entered on the bill). Changes compare with the same number of days just before.</p>
         </>
       )}

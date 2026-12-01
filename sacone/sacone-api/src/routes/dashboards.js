@@ -14,3 +14,7 @@ dashboardRouter.get('/sales', asyncHandler(async (req, res) => {
 dashboardRouter.get('/inventory', asyncHandler(async (req, res) => {
   sendSuccess(res, dashboardService.inventory(req.query, req.actor));
 }));
+
+dashboardRouter.get('/purchases', asyncHandler(async (req, res) => {
+  sendSuccess(res, dashboardService.purchases(req.query, req.actor));
+}));

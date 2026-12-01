@@ -49,22 +49,12 @@ export const ERP_MODULES = [
   {
     id: 'sales',
     section: 'operations',
-    label: 'Sales & Warranty',
-    description: 'Invoices, quotations, Sold Above Price, warranty check by invoice / serial / batch and the batch register',
+    label: 'Sales & Purchase',
+    description: 'One dashboard; invoices, quotations, purchase orders, purchase bills, debit notes, payment vouchers, warranty check and the batch register',
     href: '/operations/sales',
     permission: 'pos.sales.view',
-    permissions: ['pos.sales.view', 'sales.orders.view'],
+    permissions: ['pos.sales.view', 'sales.orders.view', 'purchases.orders.view', 'purchases.bills.view'],
     icon: '💰',
-    placeholder: false,
-  },
-  {
-    id: 'purchases',
-    section: 'operations',
-    label: 'Purchases',
-    description: 'Purchase orders and supplier bills',
-    href: '/operations/purchases',
-    permission: 'purchases.orders.view',
-    icon: '📦',
     placeholder: false,
   },
   {
@@ -264,7 +254,7 @@ export const ERP_MODULES = [
 ];
 
 /** Modules offered as shortcuts on Home until the user has opened some themselves. */
-export const QUICK_ACCESS_DEFAULTS = ['products', 'inventory', 'purchases', 'crm', 'finance', 'sales'];
+export const QUICK_ACCESS_DEFAULTS = ['sales', 'products', 'inventory', 'crm', 'finance', 'pos'];
 
 /**
  * CEO Dashboard and Income & Expense live in a separate web app (sacone-owner, :3001).

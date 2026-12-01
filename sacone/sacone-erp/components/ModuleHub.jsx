@@ -69,7 +69,7 @@ function Hub({ title, icon, views }) {
           <div
             role="tablist"
             aria-label={title}
-            className={`grid gap-1.5 sm:gap-2 ${visible.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}
+            className={`grid gap-1.5 sm:gap-2 ${visible.length === 2 ? 'grid-cols-2' : visible.length >= 5 ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5' : visible.length === 4 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}
           >
             {visible.map((v, index) => {
               const on = v.id === active;
