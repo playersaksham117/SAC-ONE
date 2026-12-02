@@ -204,6 +204,38 @@ const RETURN_SELECT = `
   LEFT JOIN warehouses w ON w.id = r.warehouse_id
 `;
 
+/**
+ * The running bill number inside an invoice number: SE/0171/26-27 → 171, TR/QB/0044/26-27 → 44,
+ * SE/0153/26-27-E1 → 153, POS2627-S261005-0001 → 1.
+ */
+export function invoiceSeq(invoiceNumber) {
+  const groups = String(invoiceNumber || '').match(/\d+/g) || [];
+  // zero-padded running numbers first (0171, 0044, 0001), then any 3+ digits that are not a year
+  const pick = groups.find((g) => g.length >= 3 && g.startsWith('0'))
+    || groups.find((g) => g.length >= 3 && !/^(19|20)\d\d$/.test(g)) || groups.find((g) => g.length >= 3) || groups[0];
+  return pick ? Number(pick) : 0;
+}
+
+const seqRegistered = new WeakSet();
+function registerInvoiceSeq(db) {
+  if (seqRegistered.has(db)) return;
+  db.function('invoice_seq', { deterministic: true }, invoiceSeq);
+  seqRegistered.add(db);
+}
+
+/** Columns the sales list may be sorted by (whitelisted: these go into the SQL). */
+const SALE_SORTS = {
+  date: 's.created_at',
+  // billing order: the bill number inside the invoice number (SE/0171/26-27 → 171), GST invoices
+  // before Quick Bills so each series stays in its own number order
+  invoice: "(COALESCE(s.document_type, '') = 'quick_bill') ASC, invoice_seq(s.invoice_number) {dir}, s.invoice_number",
+  customer: "COALESCE(c.name, '') COLLATE NOCASE",
+  taxable: 's.taxable_amount',
+  gst: 's.gst_amount',
+  total: 's.grand_total',
+  due: 's.amount_credit',
+};
+
 const SALE_SELECT = `
   SELECT s.*,
     w.name as warehouse_name,
@@ -304,7 +336,10 @@ export class PosSaleRepository {
     `).all(saleId).map(mapPayment);
   }
 
-  findAll({ search = '', customerId = '', warehouseId = '', status = '', series = '', dateFrom = '', dateTo = '', includeVoided = false, limit = 50, offset = 0 } = {}) {
+  findAll({
+    search = '', customerId = '', warehouseId = '', status = '', series = '', dateFrom = '', dateTo = '', includeVoided = false,
+    payment = '', customerType = '', minAmount = null, maxAmount = null, sort = 'date', dir = 'desc', limit = 50, offset = 0,
+  } = {}) {
     const db = getDatabase();
     const where = [];
     const params = [];
@@ -323,7 +358,9 @@ export class PosSaleRepository {
     }
     if (series === 'quick') where.push("s.document_type = 'quick_bill'");
     if (series === 'gst') where.push("COALESCE(s.document_type, 'tax_invoice') != 'quick_bill'");
-    if (status) {
+    if (status === 'returned_any') {
+      where.push("s.status IN ('returned', 'partially_returned')");
+    } else if (status) {
       where.push('s.status = ?');
       params.push(status);
     } else if (!includeVoided) {
@@ -338,10 +375,29 @@ export class PosSaleRepository {
       where.push("s.created_at < date(?, '+1 day')");
       params.push(dateTo);
     }
+    // payment: paid / partial / credit as billed, or 'due' = still has a balance to collect
+    if (payment === 'due') where.push('s.amount_credit > 0.005');
+    else if (['paid', 'partial', 'credit'].includes(payment)) {
+      where.push('s.payment_status = ?');
+      params.push(payment);
+    }
+    if (customerType === 'walkin') where.push('(s.customer_id IS NULL OR COALESCE(c.is_walk_in, 0) = 1)');
+    if (customerType === 'registered') where.push('(s.customer_id IS NOT NULL AND COALESCE(c.is_walk_in, 0) = 0)');
+    if (minAmount !== null) {
+      where.push('s.grand_total >= ?');
+      params.push(minAmount);
+    }
+    if (maxAmount !== null) {
+      where.push('s.grand_total <= ?');
+      params.push(maxAmount);
+    }
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const sortDir = dir === 'asc' ? 'ASC' : 'DESC';
+    const sortCol = (SALE_SORTS[sort] || SALE_SORTS.date).replace('{dir}', sortDir);
+    if (sort === 'invoice') registerInvoiceSeq(db);
     const items = db.prepare(`
       ${SALE_SELECT} ${clause}
-      ORDER BY s.created_at DESC
+      ORDER BY ${sortCol} ${sortDir}, s.created_at DESC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset).map(mapSale);
     const total = db.prepare(`

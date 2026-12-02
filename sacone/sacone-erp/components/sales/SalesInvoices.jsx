@@ -41,18 +41,45 @@ const INVOICE_COLUMNS = [
   { label: 'Cashier', value: (s) => s.createdByName },
 ];
 
-function queryString(filters, limit) {
+const EMPTY_FILTERS = {
+  search: '', dateFrom: '', dateTo: '', series: '', payment: '', status: '', customerType: '', minAmount: '', maxAmount: '',
+};
+
+function queryString(filters, limit, sort) {
   const q = new URLSearchParams({ limit: String(limit) });
-  if (filters.search) q.set('search', filters.search);
-  if (filters.dateFrom) q.set('dateFrom', filters.dateFrom);
-  if (filters.dateTo) q.set('dateTo', filters.dateTo);
-  if (filters.series) q.set('series', filters.series);
+  for (const key of Object.keys(EMPTY_FILTERS)) if (filters[key]) q.set(key, filters[key]);
+  if (filters.status === 'voided') q.set('includeVoided', 'true');
+  if (sort) { q.set('sort', sort.col); q.set('dir', sort.dir); }
   return q.toString();
 }
 
+/** Sortable header: first click sorts high→low / newest first (A→Z for text), next click reverses. */
+function SortTh({ col, sort, setSort, align = 'left', text = false, children }) {
+  const active = sort.col === col;
+  const first = text ? 'asc' : 'desc';
+  return (
+    <th className={`px-4 py-3 ${align === 'right' ? 'text-right' : 'text-left'}`} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        className={`inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide hover:text-slate-900 ${active ? 'text-slate-900' : ''}`}
+        onClick={() => setSort((s) => ({ col, dir: s.col === col ? (s.dir === 'asc' ? 'desc' : 'asc') : first }))}
+        title="Sort"
+      >
+        {children}
+        <span className={active ? '' : 'text-slate-300'} aria-hidden>{active ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  );
+}
+
 export default function SalesInvoices() {
-  const [filters, setFilters] = useState({ search: '', dateFrom: '', dateTo: '', series: '' });
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [applied, setApplied] = useState(filters);
+  // Billing order by default: newest bill number first
+  const [sort, setSort] = useState({ col: 'invoice', dir: 'desc' });
+  /** Drop-downs apply at once; typed boxes (search, dates, amounts) apply on Apply / Enter. */
+  const pick = (key, value) => { setFilters((f) => ({ ...f, [key]: value })); setApplied((a) => ({ ...a, [key]: value })); };
+  const anyFilter = Object.keys(EMPTY_FILTERS).some((k) => k !== 'series' && applied[k]);
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -72,14 +99,14 @@ export default function SalesInvoices() {
   const load = useCallback(async (silent = false) => {
     if (silent !== true) setLoading(true);
     try {
-      setData(await apiRequest(`/api/pos/sales?${queryString(applied, 200)}`));
+      setData(await apiRequest(`/api/pos/sales?${queryString(applied, 200, sort)}`));
       setError('');
     } catch (e) {
       setError(e.message);
     } finally {
       setLoading(false);
     }
-  }, [applied]);
+  }, [applied, sort]);
 
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(() => load(true), { tables: ['pos_sales', 'pos_payments', 'pos_sales_returns', 'customers'] });
@@ -87,7 +114,7 @@ export default function SalesInvoices() {
   const exportCsv = async () => {
     setExporting(true);
     try {
-      const all = await apiRequest(`/api/pos/sales?${queryString(applied, 5000)}`);
+      const all = await apiRequest(`/api/pos/sales?${queryString(applied, 5000, sort)}`);
       const range = [applied.dateFrom, applied.dateTo].filter(Boolean).join('_to_') || today();
       downloadCsv(`sales-invoices-${range}.csv`, toCsv(all.items, INVOICE_COLUMNS));
     } catch (e) {
@@ -140,11 +167,39 @@ Reason (optional):`);
         <label className="flex items-center gap-2 text-sm text-slate-500">
           To <input type="date" className="input-field w-auto" value={filters.dateTo} onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))} />
         </label>
+        <label className="flex items-center gap-2 text-sm text-slate-500">
+          Amount ₹
+          <input type="number" min="0" step="any" className="input-field w-24" placeholder="min" value={filters.minAmount}
+            onChange={(e) => setFilters((f) => ({ ...f, minAmount: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') setApplied(filters); }} aria-label="Minimum net amount" />
+          –
+          <input type="number" min="0" step="any" className="input-field w-24" placeholder="max" value={filters.maxAmount}
+            onChange={(e) => setFilters((f) => ({ ...f, maxAmount: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') setApplied(filters); }} aria-label="Maximum net amount" />
+        </label>
         <button type="button" className="btn-primary" onClick={() => setApplied(filters)}>Apply</button>
-        {(applied.search || applied.dateFrom || applied.dateTo) && (
-          <button type="button" className="btn-secondary" onClick={() => { const empty = { search: '', dateFrom: '', dateTo: '', series: applied.series }; setFilters(empty); setApplied(empty); }}>Clear</button>
+        {anyFilter && (
+          <button type="button" className="btn-secondary" onClick={() => { const empty = { ...EMPTY_FILTERS, series: applied.series }; setFilters(empty); setApplied(empty); }}>Clear filters</button>
         )}
       </Toolbar>
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="sales-filters">
+        <select className="input-field w-auto" value={applied.payment} onChange={(e) => pick('payment', e.target.value)} aria-label="Filter by payment">
+          <option value="">Payment: all</option>
+          <option value="paid">Paid</option>
+          <option value="partial">Partly paid</option>
+          <option value="credit">Credit (unpaid)</option>
+          <option value="due">Has a balance due</option>
+        </select>
+        <select className="input-field w-auto" value={applied.status} onChange={(e) => pick('status', e.target.value)} aria-label="Filter by status">
+          <option value="">Status: active bills</option>
+          <option value="completed">Completed</option>
+          <option value="returned_any">Returned (full or part)</option>
+          <option value="voided">Deleted</option>
+        </select>
+        <select className="input-field w-auto" value={applied.customerType} onChange={(e) => pick('customerType', e.target.value)} aria-label="Filter by customer type">
+          <option value="">Customers: all</option>
+          <option value="registered">Named customers</option>
+          <option value="walkin">Walk-in</option>
+        </select>
+      </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-slate-500">Show</span>
         {[['', 'All bills'], ['gst', 'GST invoices'], ['quick', 'Quick Bills (walk-in / unregistered)']].map(([v, l]) => (
@@ -168,14 +223,14 @@ Reason (optional):`);
           <table className="min-w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Invoice</th>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Customer</th>
+                <SortTh col="invoice" sort={sort} setSort={setSort}>Invoice</SortTh>
+                <SortTh col="date" sort={sort} setSort={setSort}>Date</SortTh>
+                <SortTh col="customer" sort={sort} setSort={setSort} text>Customer</SortTh>
                 <th className="px-4 py-3">Payment</th>
-                <th className="px-4 py-3 text-right">Taxable value</th>
-                <th className="px-4 py-3 text-right">GST</th>
-                <th className="px-4 py-3 text-right">Net amount</th>
-                <th className="px-4 py-3 text-right">Due</th>
+                <SortTh col="taxable" sort={sort} setSort={setSort} align="right">Taxable value</SortTh>
+                <SortTh col="gst" sort={sort} setSort={setSort} align="right">GST</SortTh>
+                <SortTh col="total" sort={sort} setSort={setSort} align="right">Net amount</SortTh>
+                <SortTh col="due" sort={sort} setSort={setSort} align="right">Due</SortTh>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
@@ -223,7 +278,7 @@ Reason (optional):`);
             </tbody>
           </table>
           {data.total > rows.length && (
-            <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Showing the latest {rows.length} of {data.total}. Narrow the dates to see older ones; Export CSV includes all matches.</p>
+            <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Showing the first {rows.length} of {data.total} in this order. Narrow the filters to see the rest; Export CSV includes all matches.</p>
           )}
         </div>
       )}

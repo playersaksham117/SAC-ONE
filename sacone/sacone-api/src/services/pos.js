@@ -789,6 +789,12 @@ export class PosService {
       includeVoided: filters.includeVoided === 'true' || filters.includeVoided === true,
       dateFrom: /^\d{4}-\d{2}-\d{2}$/.test(filters.dateFrom || '') ? filters.dateFrom : '',
       dateTo: /^\d{4}-\d{2}-\d{2}$/.test(filters.dateTo || '') ? filters.dateTo : '',
+      payment: ['paid', 'partial', 'credit', 'due'].includes(filters.payment) ? filters.payment : '',
+      customerType: ['walkin', 'registered'].includes(filters.customerType) ? filters.customerType : '',
+      minAmount: filters.minAmount !== undefined && filters.minAmount !== '' && Number.isFinite(Number(filters.minAmount)) ? Number(filters.minAmount) : null,
+      maxAmount: filters.maxAmount !== undefined && filters.maxAmount !== '' && Number.isFinite(Number(filters.maxAmount)) ? Number(filters.maxAmount) : null,
+      sort: String(filters.sort || 'date'),
+      dir: filters.dir === 'asc' ? 'asc' : 'desc',
       limit: filters.limit ? Math.min(parseInt(filters.limit, 10) || 50, 5000) : 50,
       offset: filters.offset ? parseInt(filters.offset, 10) : 0,
     });
