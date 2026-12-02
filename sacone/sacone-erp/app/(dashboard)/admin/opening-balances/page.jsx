@@ -307,6 +307,26 @@ function OpeningStock({ onDone, onError }) {
 
 /* ───────────────────────── Customer / supplier dues ───────────────────────── */
 
+const PARTY_SORTS = {
+  name: (r) => r.name.toLowerCase(),
+  outstanding: (r) => r.outstanding,
+  opening: (r) => r.openingAmount,
+  asOf: (r) => r.asOfDate || '',
+};
+
+const balanceFilters = (type) => ({
+  all: { label: type === 'customer' ? 'Outstanding: all' : 'Payable: all', test: () => true },
+  due: { label: type === 'customer' ? 'Owes you (> 0)' : 'You owe (> 0)', test: (r) => r.outstanding > 0 },
+  zero: { label: 'Nil balance', test: (r) => r.outstanding === 0 },
+  advance: { label: 'Advance (< 0)', test: (r) => r.outstanding < 0 },
+});
+
+const PARTY_OPENING_FILTERS = {
+  all: { label: 'Opening: all', test: () => true },
+  set: { label: 'Opening entered', test: (r) => r.openingAmount !== 0 },
+  notSet: { label: 'No opening yet', test: (r) => !r.openingAmount },
+};
+
 function PartyBalances({ type, onDone, onError }) {
   const [rows, setRows] = useState(null);
   const [search, setSearch] = useState('');
@@ -314,6 +334,12 @@ function PartyBalances({ type, onDone, onError }) {
   const [asOfDate, setAsOfDate] = useState(today());
   const [busy, setBusy] = useState(false);
   const label = type === 'customer' ? 'customer' : 'supplier';
+  const [sort, setSort] = useState({ col: 'name', dir: 1 });
+  const [city, setCity] = useState('');
+  const [balanceFilter, setBalanceFilter] = useState('all');
+  const [openingFilter, setOpeningFilter] = useState('all');
+  const [changedOnly, setChangedOnly] = useState(false);
+  const BALANCE_FILTERS = useMemo(() => balanceFilters(type), [type]);
 
   const load = useCallback(async () => {
     try {
@@ -327,6 +353,26 @@ function PartyBalances({ type, onDone, onError }) {
     const row = rows?.find((r) => r.id === id);
     return row && v !== '' && Number(v) !== row.openingAmount;
   });
+
+  const all = useMemo(() => rows || [], [rows]);
+  const cities = useMemo(() => [...new Set(all.map((r) => r.city).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [all]);
+  const changedIds = useMemo(() => new Set(changed.map(([id]) => id)), [changed]);
+  const needle = search.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const key = PARTY_SORTS[sort.col];
+    return all
+      .filter((r) => !needle || [r.name, r.code, r.phone].some((v) => String(v || '').toLowerCase().includes(needle)))
+      .filter((r) => !city || (city === '-' ? !r.city : r.city === city))
+      .filter(BALANCE_FILTERS[balanceFilter].test)
+      .filter(PARTY_OPENING_FILTERS[openingFilter].test)
+      .filter((r) => !changedOnly || changedIds.has(r.id))
+      .sort((a, b) => {
+        const x = key(a); const y = key(b);
+        return (x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name)) * sort.dir;
+      });
+  }, [all, needle, city, balanceFilter, openingFilter, changedOnly, changedIds, sort, BALANCE_FILTERS]);
+  const filtered = city || balanceFilter !== 'all' || openingFilter !== 'all' || changedOnly || needle;
+  const clearFilters = () => { setCity(''); setBalanceFilter('all'); setOpeningFilter('all'); setChangedOnly(false); setSearch(''); };
 
   const save = async () => {
     setBusy(true);
@@ -351,23 +397,46 @@ function PartyBalances({ type, onDone, onError }) {
         <button type="button" className="btn-secondary" onClick={load}>Search</button>
       </Toolbar>
 
+      {rows && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="party-balance-filters">
+          <select className="input-field w-auto" value={city} onChange={(e) => setCity(e.target.value)} aria-label="Filter by city">
+            <option value="">All cities</option>
+            {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+            <option value="-">No city</option>
+          </select>
+          <select className="input-field w-auto" value={balanceFilter} onChange={(e) => setBalanceFilter(e.target.value)} aria-label="Filter by balance">
+            {Object.entries(BALANCE_FILTERS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+          </select>
+          <select className="input-field w-auto" value={openingFilter} onChange={(e) => setOpeningFilter(e.target.value)} aria-label="Filter by opening balance">
+            {Object.entries(PARTY_OPENING_FILTERS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+          </select>
+          <label className="inline-flex items-center gap-1 text-slate-600">
+            <input type="checkbox" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} /> Only rows I changed
+          </label>
+          <span className="ml-auto text-xs text-slate-500">
+            Showing {shown.length} of {all.length}
+            {filtered && <button type="button" className="ml-2 font-medium text-brand-700 hover:underline" onClick={clearFilters}>Clear filters</button>}
+          </span>
+        </div>
+      )}
+
       {!rows ? <LoadingState /> : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">{type === 'customer' ? 'Customer' : 'Supplier'}</th>
-                <th className="px-4 py-3 text-right">{type === 'customer' ? 'Outstanding now' : 'Payable now'}</th>
-                <th className="px-4 py-3 text-right">Opening balance</th>
-                <th className="px-4 py-3">As of</th>
+                <SortTh col="name" sort={sort} setSort={setSort} align="left">{type === 'customer' ? 'Customer' : 'Supplier'}</SortTh>
+                <SortTh col="outstanding" sort={sort} setSort={setSort}>{type === 'customer' ? 'Outstanding now' : 'Payable now'}</SortTh>
+                <SortTh col="opening" sort={sort} setSort={setSort}>Opening balance</SortTh>
+                <SortTh col="asOf" sort={sort} setSort={setSort} align="left">As of</SortTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map((r) => (
+              {shown.map((r) => (
                 <tr key={r.id}>
                   <td className="px-4 py-2">
                     <div className="font-medium text-slate-900">{r.name}</div>
-                    <div className="text-xs text-slate-500">{r.code}{r.phone ? ` · ${r.phone}` : ''}</div>
+                    <div className="text-xs text-slate-500">{r.code}{r.phone ? ` · ${r.phone}` : ''}{r.city ? ` · ${r.city}` : ''}</div>
                   </td>
                   <td className="px-4 py-2 text-right">{money(r.outstanding)}</td>
                   <td className="px-4 py-2 text-right">
@@ -381,6 +450,7 @@ function PartyBalances({ type, onDone, onError }) {
                   <td className="px-4 py-2 text-slate-500">{r.asOfDate || '—'}</td>
                 </tr>
               ))}
+              {!!rows.length && !shown.length && <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-400">No {label}s match these filters.</td></tr>}
               {!rows.length && <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-400">No {label}s yet. Add them in Business → Customers &amp; Suppliers.</td></tr>}
             </tbody>
           </table>

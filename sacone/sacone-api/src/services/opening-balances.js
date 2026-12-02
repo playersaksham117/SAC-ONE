@@ -199,7 +199,7 @@ export class OpeningBalanceService {
     const balanceCol = type === 'customer' ? 'outstanding_balance' : 'outstanding_payable';
     const walkIn = type === 'customer' ? 'AND p.is_walk_in = 0' : '';
     const rows = getDatabase().prepare(`
-      SELECT p.id, p.code, p.name, p.phone, p.${balanceCol} AS outstanding, ob.amount AS opening_amount, ob.as_of_date, ob.notes
+      SELECT p.id, p.code, p.name, p.phone, p.city, p.${balanceCol} AS outstanding, ob.amount AS opening_amount, ob.as_of_date, ob.notes
       FROM ${spec.table} p
       LEFT JOIN opening_balances ob ON ob.party_type = @type AND ob.party_id = p.id
       WHERE p.is_active = 1 ${walkIn} AND (@search = '%%' OR p.name LIKE @search OR p.code LIKE @search OR p.phone LIKE @search)
@@ -207,7 +207,7 @@ export class OpeningBalanceService {
       LIMIT 2000
     `).all({ type, search: q });
     return rows.map((r) => ({
-      id: r.id, code: r.code, name: r.name, phone: r.phone,
+      id: r.id, code: r.code, name: r.name, phone: r.phone, city: (r.city || '').trim(),
       outstanding: round2(r.outstanding || 0),
       openingAmount: round2(r.opening_amount || 0),
       asOfDate: r.as_of_date || null,
