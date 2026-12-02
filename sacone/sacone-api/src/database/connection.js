@@ -42,9 +42,17 @@ export function firmDatabasePath(dbFile) {
 function open(dbPath) {
   const dir = path.dirname(dbPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const db = new Database(dbPath);
+  // wait up to 10 s for a busy book instead of failing at once
+  const db = new Database(dbPath, { timeout: 10000 });
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  // every saved bill / payment is on the disk before the save returns (survives a power cut)
+  db.pragma('synchronous = FULL');
+  // keep the write-ahead log from growing without bound after a big import
+  db.pragma('journal_size_limit = 33554432');
+  // a damaged book is reported the moment it is opened, not when a report fails later
+  const check = db.pragma('quick_check', { simple: true });
+  if (check !== 'ok') console.error(`DATABASE CHECK FAILED for ${dbPath}: ${check}. Restore from data/backups/auto.`);
   return db;
 }
 

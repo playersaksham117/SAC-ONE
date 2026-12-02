@@ -1,5 +1,6 @@
 import { getCoreDatabase, getDatabase } from '../../database/connection.js';
 import { generateId, nowIso, parseJson } from '../../core/utils.js';
+import { changedFields } from '../../database/maintenance.js';
 
 function mapUser(row) {
   if (!row) return null;
@@ -467,6 +468,11 @@ export class RoleRepository {
 
 export class AuditLogRepository {
   create(entry) {
+    // a product edit keeps only the fields that changed (a full copy each save filled the log)
+    if (entry.action === 'update' && entry.recordType === 'product' && entry.previousValue && entry.newValue) {
+      const { prev, next } = changedFields(entry.previousValue, entry.newValue);
+      entry = { ...entry, previousValue: prev, newValue: next };
+    }
     const db = getDatabase();
     const id = generateId();
     db.prepare(`
