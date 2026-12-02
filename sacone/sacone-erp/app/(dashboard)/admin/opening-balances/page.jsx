@@ -112,6 +112,7 @@ function OpeningStock({ onDone, onError }) {
   const [busy, setBusy] = useState(false);
   const [sort, setSort] = useState({ col: 'name', dir: 1 });
   const [category, setCategory] = useState('');
+  const [subCategory, setSubCategory] = useState('');
   const [brand, setBrand] = useState('');
   const [stockFilter, setStockFilter] = useState('all');
   const [openingFilter, setOpeningFilter] = useState('all');
@@ -141,6 +142,10 @@ function OpeningStock({ onDone, onError }) {
 
   const items = useMemo(() => sheet?.items || [], [sheet]);
   const categories = useMemo(() => [...new Set(items.map((p) => p.category).filter(Boolean))].sort(), [items]);
+  // sub-categories of the chosen category (all when none is chosen), as "category › sub" keys
+  const subCategories = useMemo(() => [...new Set(items
+    .filter((p) => p.subCategory && (!category || p.category === category))
+    .map((p) => `${p.category}›${p.subCategory}`))].sort(), [items, category]);
   const brands = useMemo(() => [...new Set(items.map((p) => p.brand).filter(Boolean))].sort(), [items]);
   const needle = search.trim().toLowerCase();
   const shown = useMemo(() => {
@@ -148,6 +153,7 @@ function OpeningStock({ onDone, onError }) {
     return items
       .filter((p) => !needle || [p.name, p.sku, p.barcode].some((v) => String(v || '').toLowerCase().includes(needle)))
       .filter((p) => !category || (category === '-' ? !p.category : p.category === category))
+      .filter((p) => !subCategory || (subCategory === '-' ? !p.subCategory : `${p.category}›${p.subCategory}` === subCategory))
       .filter((p) => !brand || (brand === '-' ? !p.brand : p.brand === brand))
       .filter(STOCK_FILTERS[stockFilter].test)
       .filter(OPENING_FILTERS[openingFilter].test)
@@ -156,9 +162,9 @@ function OpeningStock({ onDone, onError }) {
         const x = key(a); const y = key(b);
         return (x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name)) * sort.dir;
       });
-  }, [items, needle, category, brand, stockFilter, openingFilter, enteredOnly, entries, sort]);
-  const filtered = category || brand || stockFilter !== 'all' || openingFilter !== 'all' || enteredOnly || needle;
-  const clearFilters = () => { setCategory(''); setBrand(''); setStockFilter('all'); setOpeningFilter('all'); setEnteredOnly(false); setSearch(''); };
+  }, [items, needle, category, subCategory, brand, stockFilter, openingFilter, enteredOnly, entries, sort]);
+  const filtered = category || subCategory || brand || stockFilter !== 'all' || openingFilter !== 'all' || enteredOnly || needle;
+  const clearFilters = () => { setCategory(''); setSubCategory(''); setBrand(''); setStockFilter('all'); setOpeningFilter('all'); setEnteredOnly(false); setSearch(''); };
 
   const post = async (payload, label) => {
     if (!window.confirm(`Post ${label} into ${sheet?.warehouse?.name || 'the warehouse'} as of ${asOfDate}? Stock increases immediately and SAC-POS phones receive it.`)) return;
@@ -204,10 +210,15 @@ function OpeningStock({ onDone, onError }) {
 
       {sheet && (
         <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="opening-stock-filters">
-          <select className="input-field w-auto" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by category">
+          <select className="input-field w-auto" value={category} onChange={(e) => { setCategory(e.target.value); setSubCategory(''); }} aria-label="Filter by category">
             <option value="">All categories</option>
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             <option value="-">No category</option>
+          </select>
+          <select className="input-field w-auto" value={subCategory} onChange={(e) => setSubCategory(e.target.value)} aria-label="Filter by sub-category">
+            <option value="">All sub-categories</option>
+            {subCategories.map((k) => { const [c, sc] = k.split('›'); return <option key={k} value={k}>{category ? sc : `${c} › ${sc}`}</option>; })}
+            <option value="-">No sub-category</option>
           </select>
           <select className="input-field w-auto" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Filter by brand">
             <option value="">All brands</option>
@@ -247,7 +258,7 @@ function OpeningStock({ onDone, onError }) {
                 <tr key={p.id}>
                   <td className="px-4 py-2">
                     <div className="font-medium text-slate-900">{p.name}</div>
-                    <div className="text-xs text-slate-500">{p.sku}{p.barcode ? ` · ${p.barcode}` : ''}{p.brand ? ` · ${p.brand}` : ''}</div>
+                    <div className="text-xs text-slate-500">{p.sku}{p.barcode ? ` · ${p.barcode}` : ''}{p.brand ? ` · ${p.brand}` : ''}{p.subCategory ? ` · ${p.subCategory}` : ''}</div>
                   </td>
                   <td className="px-4 py-2 text-right">{p.onHand}</td>
                   <td className={`px-4 py-2 text-right ${p.openingQty ? 'text-amber-700' : 'text-slate-400'}`}>

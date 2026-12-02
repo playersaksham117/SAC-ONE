@@ -3,6 +3,7 @@ import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import {
   categoryService,
+  subCategoryService,
   brandService,
   unitService,
   productService,
@@ -15,6 +16,7 @@ function lookupRouter(service) {
   router.get('/', asyncHandler(async (req, res) => {
     sendSuccess(res, service.list(req.actor, {
       includeInactive: req.query.includeInactive !== 'false',
+      categoryId: req.query.categoryId || '',
     }));
   }));
 
@@ -38,6 +40,7 @@ function lookupRouter(service) {
 }
 
 export const categoryRouter = lookupRouter(categoryService);
+export const subCategoryRouter = lookupRouter(subCategoryService);
 export const brandRouter = lookupRouter(brandService);
 export const unitRouter = lookupRouter(unitService);
 

@@ -12,6 +12,7 @@ import {
 } from './sku-engine.js';
 
 const categoryRepo = repos.categories;
+const subCategoryRepo = repos.subCategories;
 const brandRepo = repos.brands;
 const unitRepo = repos.units;
 const productRepo = repos.products;
@@ -148,6 +149,10 @@ function createLookupService(repo, {
       if (usage > 0) {
         throw new AppError(`${recordType} is used by ${usage} product(s) and cannot be deleted`, 400);
       }
+      const subs = repo.countSubCategories ? repo.countSubCategories(id) : 0;
+      if (subs > 0) {
+        throw new AppError(`${recordType} has ${subs} sub-categor${subs === 1 ? 'y' : 'ies'}; delete or move them first`, 400);
+      }
 
       repo.delete(id);
 
@@ -256,6 +261,89 @@ export const brandService = {
     return updated;
   },
 };
+
+/** Sub-categories (under a category). Same permissions as categories. */
+export const subCategoryService = {
+  list(actor, options = {}) {
+    authService.checkPermission(actor.permissions, 'products.categories.view');
+    return subCategoryRepo.findAll(options);
+  },
+
+  getById(id, actor) {
+    authService.checkPermission(actor.permissions, 'products.categories.view');
+    const item = subCategoryRepo.findById(id);
+    if (!item) throw new AppError('Sub-category not found', 404);
+    return item;
+  },
+
+  create(data, actor, req) {
+    authService.checkPermission(actor.permissions, 'products.categories.create');
+    const name = data.name?.trim();
+    if (!name) throw new AppError('Name is required', 400);
+    if (!data.categoryId || !categoryRepo.findById(data.categoryId)) throw new AppError('Choose the category it belongs to', 400);
+    if (subCategoryRepo.nameExistsIn(data.categoryId, name)) throw new AppError('This category already has a sub-category with that name', 409);
+    const item = subCategoryRepo.create({
+      categoryId: data.categoryId, name, code: data.code?.trim() || null, description: data.description || null, createdBy: actor.user.id,
+    });
+    auditRepo.create({
+      userId: actor.user.id, userName: actor.user.fullName, action: 'create', module: 'products',
+      recordType: 'sub_category', recordId: item.id, newValue: item, ...getRequestMeta(req),
+    });
+    return item;
+  },
+
+  update(id, data, actor, req) {
+    authService.checkPermission(actor.permissions, 'products.categories.edit');
+    const existing = subCategoryRepo.findById(id);
+    if (!existing) throw new AppError('Sub-category not found', 404);
+    const categoryId = data.categoryId || existing.categoryId;
+    if (!categoryRepo.findById(categoryId)) throw new AppError('Choose the category it belongs to', 400);
+    const name = data.name?.trim() || existing.name;
+    if (subCategoryRepo.nameExistsIn(categoryId, name, id)) throw new AppError('This category already has a sub-category with that name', 409);
+    const updated = subCategoryRepo.update(id, {
+      categoryId, name, code: data.code, description: data.description, isActive: data.isActive,
+    });
+    auditRepo.create({
+      userId: actor.user.id, userName: actor.user.fullName, action: 'update', module: 'products',
+      recordType: 'sub_category', recordId: id, previousValue: existing, newValue: updated, ...getRequestMeta(req),
+    });
+    return updated;
+  },
+
+  delete(id, actor, req) {
+    authService.checkPermission(actor.permissions, 'products.categories.delete');
+    const existing = subCategoryRepo.findById(id);
+    if (!existing) throw new AppError('Sub-category not found', 404);
+    const usage = subCategoryRepo.countProductsUsing(id);
+    if (usage > 0) throw new AppError(`Sub-category is used by ${usage} product(s) and cannot be deleted`, 400);
+    subCategoryRepo.delete(id);
+    auditRepo.create({
+      userId: actor.user.id, userName: actor.user.fullName, action: 'delete', module: 'products',
+      recordType: 'sub_category', recordId: id, previousValue: existing, ...getRequestMeta(req),
+    });
+    return { success: true };
+  },
+};
+
+/**
+ * The sub-category a product is saved with: must belong to the product's category. Choosing a
+ * sub-category with no category sets the category from it. `undefined` = not given (keep it).
+ */
+function settleSubCategory(input, data, existing = null) {
+  const given = data.subCategoryId !== undefined;
+  let subId = given ? (data.subCategoryId || null) : (existing?.subCategoryId || null);
+  if (!subId) return null;
+  const sub = subCategoryRepo.findById(subId);
+  if (!sub) throw new AppError('Invalid sub-category', 400);
+  if (!input.categoryId) input.categoryId = sub.categoryId;
+  if (sub.categoryId !== input.categoryId) {
+    // a category changed without choosing a new sub-category drops the old one
+    if (!given) return null;
+    throw new AppError(`Sub-category ${sub.name} belongs to ${sub.categoryName}, not the chosen category`, 400);
+  }
+  subId = sub.id;
+  return subId;
+}
 
 export const unitService = createLookupService(unitRepo, {
   permissionPrefix: 'products.units',
@@ -533,6 +621,7 @@ export class ProductService {
       throw new AppError('Barcode already exists', 409);
     }
 
+    const subCategoryId = settleSubCategory(input, data);
     validateProductRefs(input);
     settleRetailPrice(input, data);
 
@@ -541,6 +630,7 @@ export class ProductService {
       ...input,
       createdBy: actor.user.id,
     });
+    if (subCategoryId) product = productRepo.setSubCategory(product.id, subCategoryId);
     if (periods) product = productRepo.setPeriods(product.id, periods);
     const shortDesc = shortDescriptionFrom(data);
     if (shortDesc !== undefined) product = productRepo.setShortDescription(product.id, shortDesc);
@@ -589,11 +679,13 @@ export class ProductService {
       throw new AppError('Barcode already exists', 409);
     }
 
+    const subCategoryId = settleSubCategory(input, data, existing);
     validateProductRefs(input);
     settleRetailPrice(input, data);
 
     const periods = periodsFrom(data);
     let updated = productRepo.update(id, input);
+    if ((updated.subCategoryId || null) !== subCategoryId) updated = productRepo.setSubCategory(id, subCategoryId);
     if (periods) updated = productRepo.setPeriods(id, periods);
     const shortDesc = shortDescriptionFrom(data);
     if (shortDesc !== undefined) updated = productRepo.setShortDescription(id, shortDesc);
@@ -717,7 +809,7 @@ export class ProductService {
 
     const allowed = {};
     const fields = [
-      'categoryId', 'brandId', 'unitId', 'gstPercentage',
+      'categoryId', 'subCategoryId', 'brandId', 'unitId', 'gstPercentage',
       'reorderLevel', 'minimumStock', 'isActive', 'webStorePublished',
     ];
     for (const key of fields) {
@@ -750,7 +842,7 @@ export class ProductService {
     const headers = [
       'sku', 'name', 'barcode', 'category', 'brand', 'unit', 'model_variant', 'hsn_code', 'gst_percentage',
       'mrp', 'retail_price', 'selling_price', 'purchase_price', 'reorder_level', 'minimum_stock',
-      'image_url', 'description', 'is_active', 'web_store_published', 'item_type', 'warranty', 'guarantee',
+      'image_url', 'description', 'is_active', 'web_store_published', 'item_type', 'warranty', 'guarantee', 'sub_category',
     ];
 
     const escape = (value) => {
@@ -766,6 +858,7 @@ export class ProductService {
       p.reorderLevel, p.minimumStock, p.imageUrl || '', p.description || '',
       p.isActive ? 1 : 0, p.webStorePublished ? 1 : 0, p.itemType === 'service' ? 'service' : 'product',
       periodText(p.warrantyValue, p.warrantyUnit).toLowerCase(), periodText(p.guaranteeValue, p.guaranteeUnit).toLowerCase(),
+      p.subCategoryName || '',
     ].map(escape).join(','));
 
     return `${headers.join(',')}\n${rows.join('\n')}`;
@@ -910,6 +1003,14 @@ export class ProductService {
               warranty: text(row, 'warranty'),
               guarantee: text(row, 'guarantee'),
             };
+            const subName = text(row, 'sub_category', 'subcategory', 'sub category');
+            if (subName) {
+              const catId = fields.categoryId || target?.categoryId;
+              if (!catId) throw new AppError(`Sub-category ${subName} needs a category`, 400);
+              const sub = subCategoryRepo.findByName(subName, catId)
+                || subCategoryRepo.create({ categoryId: catId, name: subName, createdBy: actor.user.id });
+              fields.subCategoryId = sub.id;
+            }
             if (fields.gstPercentage !== undefined && fields.gstPercentage > 100) throw new AppError('GST % must be 0 to 100', 400);
             // only what the sheet gives: blank cells keep the product's values
             const payload = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));

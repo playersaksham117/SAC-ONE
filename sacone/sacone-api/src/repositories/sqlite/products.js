@@ -36,6 +36,8 @@ function mapProduct(row) {
     barcode: row.barcode,
     categoryId: row.category_id,
     categoryName: row.category_name || null,
+    subCategoryId: row.sub_category_id || null,
+    subCategoryName: row.sub_category_name || null,
     brandId: row.brand_id,
     brandName: row.brand_name || null,
     unitId: row.unit_id,
@@ -75,11 +77,13 @@ function mapProduct(row) {
 const PRODUCT_SELECT = `
   SELECT p.*,
     c.name as category_name,
+    sc.name as sub_category_name,
     b.name as brand_name,
     u.name as unit_name,
     u.abbreviation as unit_abbreviation
   FROM products p
   LEFT JOIN categories c ON c.id = p.category_id
+  LEFT JOIN sub_categories sc ON sc.id = p.sub_category_id
   LEFT JOIN brands b ON b.id = p.brand_id
   LEFT JOIN units u ON u.id = p.unit_id
 `;
@@ -200,7 +204,8 @@ class LookupRepository {
   countProductsUsing(id) {
     const db = getDatabase();
     const column = this.tableName === 'categories' ? 'category_id'
-      : this.tableName === 'brands' ? 'brand_id' : 'unit_id';
+      : this.tableName === 'sub_categories' ? 'sub_category_id'
+        : this.tableName === 'brands' ? 'brand_id' : 'unit_id';
     return db.prepare(`SELECT COUNT(*) as count FROM products WHERE ${column} = ?`).get(id).count;
   }
 
@@ -214,6 +219,82 @@ class LookupRepository {
 export class CategoryRepository extends LookupRepository {
   constructor() {
     super('categories');
+  }
+
+  countSubCategories(id) {
+    return getDatabase().prepare('SELECT COUNT(*) AS n FROM sub_categories WHERE category_id = ?').get(id).n;
+  }
+}
+
+function mapSubCategory(row) {
+  if (!row) return null;
+  return { ...mapLookup(row), categoryId: row.category_id, categoryName: row.category_name || null };
+}
+
+const SUB_CATEGORY_SELECT = `
+  SELECT sc.*, c.name AS category_name, (SELECT COUNT(*) FROM products p WHERE p.sub_category_id = sc.id) AS product_count
+  FROM sub_categories sc LEFT JOIN categories c ON c.id = sc.category_id
+`;
+
+/** Sub-categories: a second level under a category; a name is unique within its category. */
+export class SubCategoryRepository extends LookupRepository {
+  constructor() {
+    super('sub_categories');
+  }
+
+  findAll({ includeInactive = true, categoryId = '' } = {}) {
+    const where = [];
+    const params = [];
+    if (!includeInactive) where.push('sc.is_active = 1');
+    if (categoryId) { where.push('sc.category_id = ?'); params.push(categoryId); }
+    return getDatabase().prepare(`
+      ${SUB_CATEGORY_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY c.name COLLATE NOCASE, sc.name COLLATE NOCASE
+    `).all(...params).map((r) => ({ ...mapSubCategory(r), productCount: r.product_count }));
+  }
+
+  findById(id) {
+    return mapSubCategory(getDatabase().prepare(`${SUB_CATEGORY_SELECT} WHERE sc.id = ?`).get(id));
+  }
+
+  findByName(name, categoryId) {
+    return mapSubCategory(getDatabase().prepare(`${SUB_CATEGORY_SELECT} WHERE sc.category_id = ? AND LOWER(sc.name) = LOWER(?)`).get(categoryId, name));
+  }
+
+  nameExistsIn(categoryId, name, excludeId = null) {
+    const row = getDatabase().prepare(
+      'SELECT id FROM sub_categories WHERE category_id = ? AND LOWER(name) = LOWER(?) AND id != ?'
+    ).get(categoryId, name, excludeId || '');
+    return Boolean(row);
+  }
+
+  create({ categoryId, name, code, description, createdBy }) {
+    const id = generateId();
+    const now = nowIso();
+    getDatabase().prepare(`
+      INSERT INTO sub_categories (id, category_id, name, code, description, is_active, created_at, updated_at, created_by)
+      VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(id, categoryId, name, code || null, description || null, now, now, createdBy || null);
+    return this.findById(id);
+  }
+
+  update(id, data) {
+    const existing = this.findById(id);
+    if (!existing) return null;
+    getDatabase().prepare(`
+      UPDATE sub_categories SET category_id = ?, name = ?, code = ?, description = ?, is_active = ?, updated_at = ? WHERE id = ?
+    `).run(
+      data.categoryId ?? existing.categoryId,
+      data.name ?? existing.name,
+      data.code !== undefined ? (data.code || null) : existing.code,
+      data.description !== undefined ? (data.description || null) : existing.description,
+      data.isActive !== undefined ? (data.isActive ? 1 : 0) : (existing.isActive ? 1 : 0),
+      nowIso(),
+      id
+    );
+    // products under it follow it to its (new) category
+    getDatabase().prepare('UPDATE products SET category_id = ? WHERE sub_category_id = ?').run(data.categoryId ?? existing.categoryId, id);
+    return this.findById(id);
   }
 }
 
@@ -244,6 +325,7 @@ export class ProductRepository {
       barcode = '',
       sku = '',
       categoryId = '',
+      subCategoryId = '',
       brandId = '',
       isActive = null,
       webStorePublished = null,
@@ -266,10 +348,11 @@ export class ProductRepository {
           LOWER(p.name) LIKE ? OR LOWER(p.sku) LIKE ? OR LOWER(COALESCE(p.barcode, '')) LIKE ?
           OR LOWER(COALESCE(p.model_variant, '')) LIKE ? OR LOWER(COALESCE(p.attributes, '')) LIKE ?
           OR LOWER(COALESCE(p.hsn_code, '')) LIKE ? OR LOWER(COALESCE(b.name, '')) LIKE ? OR LOWER(COALESCE(c.name, '')) LIKE ?
+          OR LOWER(COALESCE(sc.name, '')) LIKE ?
           OR LOWER(COALESCE(p.description, '')) LIKE ? OR LOWER(COALESCE(p.short_description, '')) LIKE ?
         )`);
         const like = `%${w}%`;
-        params.push(like, like, like, like, like, like, like, like, like, like);
+        params.push(like, like, like, like, like, like, like, like, like, like, like);
       }
       // Best matches first: the exact code / barcode, then names that start with what was typed,
       // then the typed phrase as is, then names holding most of the words as whole words.
@@ -294,6 +377,12 @@ export class ProductRepository {
     if (categoryId) {
       conditions.push('p.category_id = ?');
       params.push(categoryId);
+    }
+    if (subCategoryId === 'none') {
+      conditions.push('p.sub_category_id IS NULL');
+    } else if (subCategoryId) {
+      conditions.push('p.sub_category_id = ?');
+      params.push(subCategoryId);
     }
     if (brandId) {
       conditions.push('p.brand_id = ?');
@@ -320,6 +409,7 @@ export class ProductRepository {
     const total = db.prepare(`
       SELECT COUNT(*) as count FROM products p
       LEFT JOIN categories c ON c.id = p.category_id
+      LEFT JOIN sub_categories sc ON sc.id = p.sub_category_id
       LEFT JOIN brands b ON b.id = p.brand_id
       ${where}
     `).get(...countParams).count;
@@ -402,6 +492,11 @@ export class ProductRepository {
       Number(data.retailPrice) > 0 ? Number(data.retailPrice) : Number(data.sellingPrice || 0)
     );
 
+    return this.findById(id);
+  }
+
+  setSubCategory(id, subCategoryId) {
+    getDatabase().prepare('UPDATE products SET sub_category_id = ? WHERE id = ?').run(subCategoryId || null, id);
     return this.findById(id);
   }
 

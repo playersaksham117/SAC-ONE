@@ -11,6 +11,7 @@ import {
 } from './sqlite/index.js';
 import {
   CategoryRepository,
+  SubCategoryRepository,
   BrandRepository,
   UnitRepository,
   ProductRepository,
@@ -92,6 +93,7 @@ export function createSqliteRepositories() {
     roles: new RoleRepository(),
     auditLogs: new AuditLogRepository(),
     categories: new CategoryRepository(),
+    subCategories: new SubCategoryRepository(),
     brands: new BrandRepository(),
     units: new UnitRepository(),
     products: new ProductRepository(),

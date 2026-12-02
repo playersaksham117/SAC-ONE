@@ -65,7 +65,7 @@ export class OpeningBalanceService {
     const q = `%${String(search).trim()}%`;
     const items = getDatabase().prepare(`
       SELECT p.id, p.sku, p.name, p.barcode, p.purchase_price, p.selling_price, p.gst_percentage,
-             c.name AS category_name, b.name AS brand_name,
+             c.name AS category_name, sc.name AS sub_category_name, b.name AS brand_name,
              COALESCE(s.quantity_on_hand, 0) AS on_hand,
              COALESCE((SELECT SUM(m.quantity_in - m.quantity_out) FROM inventory_movements m
                        WHERE m.product_id = p.id AND m.warehouse_id = @wh AND m.status = 'completed'
@@ -73,6 +73,7 @@ export class OpeningBalanceService {
       FROM products p
       LEFT JOIN stock_levels s ON s.product_id = p.id AND s.warehouse_id = @wh
       LEFT JOIN categories c ON c.id = p.category_id
+      LEFT JOIN sub_categories sc ON sc.id = p.sub_category_id
       LEFT JOIN brands b ON b.id = p.brand_id
       WHERE p.is_active = 1 AND p.item_type != 'service'  -- services have no stock
         AND (@search = '%%' OR p.name LIKE @search OR p.sku LIKE @search OR p.barcode LIKE @search)
@@ -85,7 +86,7 @@ export class OpeningBalanceService {
         id: r.id, sku: r.sku, name: r.name, barcode: r.barcode,
         purchasePrice: Number(r.purchase_price || 0), sellingPrice: Number(r.selling_price || 0),
         onHand: Number(r.on_hand || 0), openingQty: Number(r.opening_qty || 0),
-        gstPercentage: Number(r.gst_percentage || 0), category: r.category_name || '', brand: r.brand_name || '',
+        gstPercentage: Number(r.gst_percentage || 0), category: r.category_name || '', subCategory: r.sub_category_name || '', brand: r.brand_name || '',
       })),
     };
   }

@@ -15,6 +15,7 @@ const EMPTY_PRODUCT = {
   sku: '',
   barcode: '',
   categoryId: '',
+  subCategoryId: '',
   brandId: '',
   unitId: '',
   modelVariant: '',
@@ -214,12 +215,194 @@ function LookupManager({ title, endpoint, permissionPrefix, hasAbbreviation = fa
   );
 }
 
+const EMPTY_SUB = { categoryId: '', name: '', code: '', description: '' };
+
+/** Sub-categories: a second level under a category (same permissions as categories). */
+function SubCategoryManager() {
+  const { checkPermission } = useAuth();
+  const [items, setItems] = useState([]);
+  const [cats, setCats] = useState([]);
+  const [catFilter, setCatFilter] = useState('');
+  const [error, setError] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_SUB);
+  const [saving, setSaving] = useState(false);
+
+  const canCreate = checkPermission('products.categories.create');
+  const canEdit = checkPermission('products.categories.edit');
+  const canDelete = checkPermission('products.categories.delete');
+
+  const load = async () => {
+    try {
+      const [subs, categories] = await Promise.all([apiRequest('/api/sub-categories'), apiRequest('/api/categories')]);
+      setItems(subs);
+      setCats(categories);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  useEffect(() => { load(); }, []);
+  useLiveRefresh(load, { tables: ['sub_categories', 'categories', 'products'] });
+
+  const shown = catFilter ? items.filter((i) => i.categoryId === catFilter) : items;
+  const activeCats = cats.filter((c) => c.isActive || c.id === form.categoryId);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ ...EMPTY_SUB, categoryId: catFilter });
+    setModalOpen(true);
+  };
+  const openEdit = (item) => {
+    setEditing(item);
+    setForm({ categoryId: item.categoryId, name: item.name || '', code: item.code || '', description: item.description || '' });
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      if (editing) {
+        await apiRequest(`/api/sub-categories/${editing.id}`, { method: 'PUT', body: JSON.stringify(form) });
+      } else {
+        await apiRequest('/api/sub-categories', { method: 'POST', body: JSON.stringify(form) });
+      }
+      setModalOpen(false);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleActive = async (item) => {
+    setError('');
+    try {
+      await apiRequest(`/api/sub-categories/${item.id}`, { method: 'PUT', body: JSON.stringify({ isActive: !item.isActive }) });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleDelete = async (item) => {
+    if (!window.confirm(`Delete sub-category "${item.name}" (${item.categoryName})?`)) return;
+    setError('');
+    try {
+      await apiRequest(`/api/sub-categories/${item.id}`, { method: 'DELETE' });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold text-slate-900">Sub-categories</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="input-field w-auto" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} aria-label="Filter sub-categories by category">
+            <option value="">All categories</option>
+            {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          {canCreate && <button type="button" className="btn-primary" onClick={openCreate}>+ Add</button>}
+        </div>
+      </div>
+      <p className="mb-3 text-xs text-slate-500">A sub-category sits under one category (e.g. WIRES &amp; CABLES › PVC WIRES). The same name may be used under different categories.</p>
+      <Alert type="error" message={error} />
+      <div className="card overflow-hidden p-0">
+        <table className="min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50">
+            <tr>
+              <th className="px-4 py-3 text-left font-medium text-slate-600">Category</th>
+              <th className="px-4 py-3 text-left font-medium text-slate-600">Sub-category</th>
+              <th className="px-4 py-3 text-left font-medium text-slate-600">Code</th>
+              <th className="px-4 py-3 text-right font-medium text-slate-600">Products</th>
+              <th className="px-4 py-3 text-left font-medium text-slate-600">Status</th>
+              {(canEdit || canDelete) && <th className="px-4 py-3 text-right font-medium text-slate-600">Actions</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {shown.map((item) => (
+              <tr key={item.id}>
+                <td className="px-4 py-3 text-slate-600">{item.categoryName || '—'}</td>
+                <td className="px-4 py-3 font-medium">{item.name}</td>
+                <td className="px-4 py-3 text-slate-600">{item.code || '—'}</td>
+                <td className="px-4 py-3 text-right tabular-nums">{item.productCount || 0}</td>
+                <td className="px-4 py-3"><StatusBadge active={item.isActive} /></td>
+                {(canEdit || canDelete) && (
+                  <td className="px-4 py-3 text-right">
+                    <div className="flex justify-end gap-2">
+                      {canEdit && <button type="button" className="btn-secondary" onClick={() => openEdit(item)}>Edit</button>}
+                      {canEdit && <button type="button" className="btn-secondary" onClick={() => toggleActive(item)}>{item.isActive ? 'Deactivate' : 'Activate'}</button>}
+                      {canDelete && <button type="button" className="btn-danger" onClick={() => handleDelete(item)}>Delete</button>}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            ))}
+            {!shown.length && (
+              <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No sub-categories{catFilter ? ' in this category' : ''} yet.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Modal
+        open={modalOpen}
+        title={editing ? 'Edit Sub-category' : 'Add Sub-category'}
+        onClose={() => setModalOpen(false)}
+        footer={(
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" form="sub-category-form" className="btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+          </>
+        )}
+      >
+        <form id="sub-category-form" onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="label">Category *</label>
+            <select className="input-field" value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} required>
+              <option value="">Select category</option>
+              {activeCats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            {editing && editing.productCount > 0 && form.categoryId !== editing.categoryId && (
+              <p className="mt-1 text-xs text-amber-700">Its {editing.productCount} product(s) move to the new category too.</p>
+            )}
+          </div>
+          <div>
+            <label className="label">Name *</label>
+            <input className="input-field" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          </div>
+          <div>
+            <label className="label">Code</label>
+            <input className="input-field font-mono uppercase" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
+          </div>
+          <div>
+            <label className="label">Description</label>
+            <textarea className="input-field min-h-[80px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+/** "Category › Sub-category" (or just the category). */
+const categoryLabel = (p) => (p.categoryName ? `${p.categoryName}${p.subCategoryName ? ` › ${p.subCategoryName}` : ''}` : '—');
+
 export default function ProductsPage() {
   const { checkPermission } = useAuth();
   const [tab, setTab] = useState('products');
   const [products, setProducts] = useState([]);
   const [total, setTotal] = useState(0);
   const [categories, setCategories] = useState([]);
+  const [subCategories, setSubCategories] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [subCategoryFilter, setSubCategoryFilter] = useState('');
   const [brands, setBrands] = useState([]);
   const [units, setUnits] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -249,6 +432,7 @@ export default function ProductsPage() {
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkForm, setBulkForm] = useState({
     categoryId: '',
+    subCategoryId: '',
     brandId: '',
     unitId: '',
     gstPercentage: '',
@@ -273,17 +457,20 @@ export default function ProductsPage() {
   const tabs = useMemo(() => ([
     { id: 'products', label: 'Products', show: checkPermission('products.products.view') },
     { id: 'categories', label: 'Categories', show: checkPermission('products.categories.view') },
+    { id: 'subcategories', label: 'Sub-categories', show: checkPermission('products.categories.view') },
     { id: 'brands', label: 'Brands', show: checkPermission('products.brands.view') },
     { id: 'units', label: 'Units', show: checkPermission('products.units.view') },
   ].filter((t) => t.show)), [checkPermission]);
 
   const loadLookups = async () => {
-    const [cats, brs, uns] = await Promise.all([
+    const [cats, subs, brs, uns] = await Promise.all([
       apiRequest('/api/categories'),
+      apiRequest('/api/sub-categories').catch(() => []),
       apiRequest('/api/brands'),
       apiRequest('/api/units'),
     ]);
     setCategories(cats.filter((c) => c.isActive));
+    setSubCategories(subs.filter((c) => c.isActive));
     setBrands(brs.filter((b) => b.isActive));
     setUnits(uns.filter((u) => u.isActive));
   };
@@ -297,6 +484,8 @@ export default function ProductsPage() {
       if (barcode) query.set('barcode', barcode);
       if (statusFilter !== '') query.set('isActive', statusFilter);
       if (typeFilter) query.set('itemType', typeFilter);
+      if (categoryFilter) query.set('categoryId', categoryFilter);
+      if (subCategoryFilter) query.set('subCategoryId', subCategoryFilter);
       query.set('limit', '200');
       const data = await apiRequest(`/api/products?${query.toString()}`);
       setProducts(data.items);
@@ -317,12 +506,15 @@ export default function ProductsPage() {
 
   useEffect(() => {
     if (tab === 'products') loadProducts();
-  }, [tab, typeFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, typeFilter, categoryFilter, subCategoryFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLiveRefresh(() => {
     loadLookups().catch(() => {});
     if (tab === 'products') loadProducts(true);
-  }, { tables: ['products', 'categories', 'brands', 'units', 'product_family_codes'] });
+  }, { tables: ['products', 'categories', 'sub_categories', 'brands', 'units', 'product_family_codes'] });
+
+  /** Sub-categories of a category (all of them when no category is chosen). */
+  const subsOf = (categoryId) => (categoryId ? subCategories.filter((sc) => sc.categoryId === categoryId) : subCategories);
 
   const generateSkuPreview = useCallback(async (overrides = {}) => {
     const name = overrides.name ?? form.name;
@@ -391,6 +583,7 @@ export default function ProductsPage() {
         sku: full.sku || '',
         barcode: full.barcode || '',
         categoryId: full.categoryId || '',
+        subCategoryId: full.subCategoryId || '',
         brandId: full.brandId || '',
         unitId: full.unitId || '',
         modelVariant: full.modelVariant || '',
@@ -456,6 +649,7 @@ export default function ProductsPage() {
       const payload = {
         ...form,
         categoryId: form.categoryId || null,
+        subCategoryId: form.subCategoryId || null,
         brandId: form.brandId || null,
         unitId: form.unitId || null,
       };
@@ -548,6 +742,7 @@ export default function ProductsPage() {
     }
     setBulkForm({
       categoryId: '',
+      subCategoryId: '',
       brandId: '',
       unitId: '',
       gstPercentage: '',
@@ -592,6 +787,12 @@ export default function ProductsPage() {
     try {
       const patch = {};
       if (bulkForm.categoryId !== '') patch.categoryId = bulkForm.categoryId || null;
+      if (bulkForm.subCategoryId === '__none') patch.subCategoryId = null;
+      else if (bulkForm.subCategoryId) {
+        patch.subCategoryId = bulkForm.subCategoryId;
+        // a sub-category brings its own category along
+        patch.categoryId = subCategories.find((sc) => sc.id === bulkForm.subCategoryId)?.categoryId || patch.categoryId;
+      }
       if (bulkForm.brandId !== '') patch.brandId = bulkForm.brandId || null;
       if (bulkForm.unitId !== '') patch.unitId = bulkForm.unitId || null;
       if (bulkForm.gstPercentage !== '') patch.gstPercentage = Number(bulkForm.gstPercentage);
@@ -725,6 +926,23 @@ export default function ProductsPage() {
             </div>
           </div>
 
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm" data-testid="product-category-filters">
+            <select className="input-field w-auto" value={categoryFilter} aria-label="Filter by category"
+              onChange={(e) => { const v = e.target.value; setCategoryFilter(v); if (subCategoryFilter && subCategoryFilter !== 'none' && !subsOf(v).some((sc) => sc.id === subCategoryFilter)) setSubCategoryFilter(''); }}>
+              <option value="">All categories</option>
+              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <select className="input-field w-auto" value={subCategoryFilter} aria-label="Filter by sub-category"
+              onChange={(e) => { const v = e.target.value; setSubCategoryFilter(v); const sc = subCategories.find((x) => x.id === v); if (sc) setCategoryFilter(sc.categoryId); }}>
+              <option value="">All sub-categories</option>
+              {subsOf(categoryFilter).map((sc) => <option key={sc.id} value={sc.id}>{categoryFilter ? sc.name : `${sc.categoryName} › ${sc.name}`}</option>)}
+              <option value="none">No sub-category</option>
+            </select>
+            {(categoryFilter || subCategoryFilter) && (
+              <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => { setCategoryFilter(''); setSubCategoryFilter(''); }}>Clear</button>
+            )}
+          </div>
+
           <div className="flex flex-wrap gap-2">
             {[['', 'All'], ['goods', 'Products'], ['service', 'Services']].map(([value, label]) => (
               <button
@@ -835,7 +1053,7 @@ export default function ProductsPage() {
                             )}
                           </button>
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{product.categoryName || '—'}</td>
+                        <td className="px-4 py-3 text-slate-600">{categoryLabel(product)}</td>
                         <td className="px-4 py-3 text-slate-600">{product.brandName || '—'}</td>
                         <td className="px-4 py-3 text-right">{product.mrp.toFixed(2)}</td>
                         <td className="px-4 py-3 text-right font-medium">{Number(product.retailPrice ?? product.sellingPrice).toFixed(2)}</td>
@@ -895,6 +1113,7 @@ export default function ProductsPage() {
       {tab === 'categories' && (
         <LookupManager title="Categories" endpoint="/api/categories" permissionPrefix="products.categories" />
       )}
+      {tab === 'subcategories' && <SubCategoryManager />}
       {tab === 'brands' && (
         <LookupManager title="Brands" endpoint="/api/brands" permissionPrefix="products.brands" />
       )}
@@ -994,9 +1213,25 @@ export default function ProductsPage() {
             </div>
             <div>
               <label className="label">Category</label>
-              <select className="input-field" value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
+              <select className="input-field" value={form.categoryId}
+                onChange={(e) => {
+                  const categoryId = e.target.value;
+                  const keep = subCategories.some((sc) => sc.id === form.subCategoryId && sc.categoryId === categoryId);
+                  setForm({ ...form, categoryId, subCategoryId: keep ? form.subCategoryId : '' });
+                }}>
                 <option value="">Select category</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Sub-category</label>
+              <select className="input-field" value={form.subCategoryId} aria-label="Sub-category"
+                onChange={(e) => {
+                  const sc = subCategories.find((x) => x.id === e.target.value);
+                  setForm({ ...form, subCategoryId: e.target.value, categoryId: sc ? sc.categoryId : form.categoryId });
+                }}>
+                <option value="">{form.categoryId && !subsOf(form.categoryId).length ? 'None in this category' : 'None'}</option>
+                {subsOf(form.categoryId).map((sc) => <option key={sc.id} value={sc.id}>{form.categoryId ? sc.name : `${sc.categoryName} › ${sc.name}`}</option>)}
               </select>
             </div>
             <div>
@@ -1195,7 +1430,7 @@ export default function ProductsPage() {
                   <td className="px-3 py-2 font-mono text-xs">{p.sku}</td>
                   <td className="px-3 py-2 font-medium">{p.name}</td>
                   <td className="px-3 py-2 text-slate-500">{p.barcode || '—'}</td>
-                  <td className="px-3 py-2">{p.categoryName || '—'}</td>
+                  <td className="px-3 py-2">{categoryLabel(p)}</td>
                   <td className="px-3 py-2">{p.brandName || '—'}</td>
                   <td className="px-3 py-2 text-right">{Number(p.mrp).toFixed(2)}</td>
                   <td className="px-3 py-2 text-right">{Number(p.retailPrice ?? p.sellingPrice).toFixed(2)}</td>
@@ -1235,9 +1470,22 @@ export default function ProductsPage() {
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label className="label">Category</label>
-              <select className="input-field" value={bulkForm.categoryId} onChange={(e) => setBulkForm({ ...bulkForm, categoryId: e.target.value })}>
+              <select className="input-field" value={bulkForm.categoryId}
+                onChange={(e) => {
+                  const categoryId = e.target.value;
+                  const keep = !bulkForm.subCategoryId || bulkForm.subCategoryId === '__none' || subsOf(categoryId).some((sc) => sc.id === bulkForm.subCategoryId);
+                  setBulkForm({ ...bulkForm, categoryId, subCategoryId: keep ? bulkForm.subCategoryId : '' });
+                }}>
                 <option value="">— no change —</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Sub-category</label>
+              <select className="input-field" value={bulkForm.subCategoryId} aria-label="Bulk sub-category" onChange={(e) => setBulkForm({ ...bulkForm, subCategoryId: e.target.value })}>
+                <option value="">— no change —</option>
+                <option value="__none">None (clear it)</option>
+                {subsOf(bulkForm.categoryId).map((sc) => <option key={sc.id} value={sc.id}>{bulkForm.categoryId ? sc.name : `${sc.categoryName} › ${sc.name}`}</option>)}
               </select>
             </div>
             <div>

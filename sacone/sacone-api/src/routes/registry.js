@@ -3,7 +3,7 @@
  * Add a module here — app.js wires it up; nothing else needs editing.
  */
 import authRouter, { companyRouter, userRouter, roleRouter, auditRouter, firmRouter } from './index.js';
-import { categoryRouter, brandRouter, unitRouter, productRouter } from './products.js';
+import { categoryRouter, subCategoryRouter, brandRouter, unitRouter, productRouter } from './products.js';
 import { inventoryRouter } from './inventory.js';
 import { warehouseRouter } from './warehouse.js';
 import { noteRouter } from './notes.js';
@@ -42,6 +42,7 @@ export const ROUTES = [
 
   // Catalogue & stock
   ['/api/categories', categoryRouter],
+  ['/api/sub-categories', subCategoryRouter],
   ['/api/brands', brandRouter],
   ['/api/units', unitRouter],
   ['/api/products', productRouter],
