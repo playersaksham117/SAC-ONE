@@ -13,7 +13,13 @@ const TERMS = [
   ['ATS', 'AUTOMATIC TRANSFER SWITCH', 'AUTOMATIC TRANSFER SWITCH'],
   ['SPD', 'SURGE PROTECTION DEVICE', 'SURGE PROTECTI(?:ON|VE) DEVICE'],
   ['HRC', 'HIGH RUPTURING CAPACITY', 'HIGH RUPTURING CAPACITY'],
+  // THERMAL / ELECTRONIC … stay part of the name: "THERMAL OVERLOAD RELAY (OLR)"
+  ['OLR', 'OVERLOAD RELAY', '(?:(?:THERMAL|BIMETAL(?:LIC)?|ELECTRONIC|DIGITAL|DIFFERENTIAL(?: THERMAL)?) )?OVERLOAD RELAY(?![A-Z])'],
 ];
+/** Short forms whose full name is always written one way (MOLDED → MOULDED, MINI → MINIATURE). */
+const CANONICAL = new Set(['MCCB', 'MCB']);
+/** Types with no short form that also go first: "POWER CONTACTOR MNX-25 25 A 3P". */
+const CONTACTOR = /(?:(?:POWER|CAPACITOR DUTY|CAPACITOR SWITCHING|REVERSING|VACUUM|MAGNETIC|MINI|AC|DC) )*CONTACTOR(?![A-Z])/i;
 
 const titleCase = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
@@ -31,7 +37,7 @@ export function expandShortForms(name) {
 
     if (done.test(out)) {
       // already "FULL (SHORT)": tidy the spacing only
-      out = out.replace(done, `${fullText} (${abbr})`);
+      out = out.replace(done, (m, f) => `${CANONICAL.has(abbr) ? fullText : f} (${abbr})`);
     } else if (alone.test(out)) {
       out = out.replace(alone, `${fullText} (${abbr})`);
     } else {
@@ -71,6 +77,14 @@ function moveTypeToFront(name) {
     const after = name.slice(at + term.length).trim();
     if (OTHER_BEFORE.test(before) || ACCESSORY_AFTER.test(after)) return name;
     return `${term} ${before.trim()} ${after}`.replace(/\s{2,}/g, ' ').trim();
+  }
+  const c = name.match(CONTACTOR);
+  if (c && c.index > 0) {
+    const before = name.slice(0, c.index);
+    const after = name.slice(c.index + c[0].length).trim();
+    if (!OTHER_BEFORE.test(before) && !ACCESSORY_AFTER.test(after) && !/^(COIL|CONTACTS?|SPARES?)(?![A-Z])/i.test(after)) {
+      return `${c[0]} ${before.trim()} ${after}`.replace(/\s{2,}/g, ' ').trim();
+    }
   }
   return name;
 }
