@@ -24,6 +24,9 @@ const locationStockRepo = repos.locationStock;
 const movementRepo = repos.inventoryMovements;
 const auditRepo = repos.auditLogs;
 
+/** Settings → "Allow negative stock": when on, stock may go below zero from any screen, not just billing. */
+const negativeStockAllowed = () => repos.systemSettings.getBoolean('allow_negative_stock', false);
+
 const INVENTORY_VIEW_KEYS = [
   'inventory.stock.view',
   'inventory.movements.view',
@@ -444,13 +447,14 @@ export class InventoryMovementService {
 
   #assertStockAvailable(productId, warehouseId, onHandDelta, reservedDelta, allowNegative = false) {
     if (allowNegative) return;
+    const negativeOk = negativeStockAllowed();
 
     const current = stockRepo.ensureRow(productId, warehouseId);
     const nextOnHand = current.quantityOnHand + onHandDelta;
     const nextReserved = current.quantityReserved + reservedDelta;
     const nextAvailable = nextOnHand - nextReserved;
 
-    if (nextOnHand < -0.000001) {
+    if (!negativeOk && nextOnHand < -0.000001) {
       throw new AppError(
         `Insufficient stock. On hand: ${current.quantityOnHand}, requested change: ${onHandDelta}`,
         400,
@@ -464,7 +468,7 @@ export class InventoryMovementService {
         'INSUFFICIENT_RESERVED'
       );
     }
-    if (nextAvailable < -0.000001) {
+    if (!negativeOk && nextAvailable < -0.000001) {
       throw new AppError(
         `Insufficient available stock. Available: ${current.quantityAvailable}`,
         400,
@@ -474,7 +478,7 @@ export class InventoryMovementService {
   }
 
   #assertLocationStockAvailable(productId, locationId, quantityOut, allowNegative = false) {
-    if (allowNegative || !locationId || !quantityOut) return;
+    if (allowNegative || !locationId || !quantityOut || negativeStockAllowed()) return;
     const current = locationStockRepo.findByProductLocation(productId, locationId);
     // If location stock has never been tracked, warehouse-level checks still apply.
     if (!current) return;

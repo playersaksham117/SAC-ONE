@@ -472,10 +472,27 @@ function PartyBalances({ type, onDone, onError }) {
 
 /* ───────────────────────── Cash & bank ───────────────────────── */
 
+const ACCOUNT_SORTS = {
+  name: (a) => String(a.name || '').toLowerCase(),
+  type: (a) => String(a.accountType || ''),
+  opening: (a) => Number(a.openingBalance || 0),
+};
+
+const ACCOUNT_OPENING_FILTERS = {
+  all: { label: 'Opening: all', test: () => true },
+  set: { label: 'Opening entered', test: (a) => Number(a.openingBalance || 0) !== 0 },
+  notSet: { label: 'No opening yet', test: (a) => !Number(a.openingBalance || 0) },
+};
+
 function AccountBalances({ onDone, onError }) {
   const [accounts, setAccounts] = useState(null);
   const [edits, setEdits] = useState({});
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState({ col: 'name', dir: 1 });
+  const [search, setSearch] = useState('');
+  const [accountType, setAccountType] = useState('');
+  const [openingFilter, setOpeningFilter] = useState('all');
+  const [changedOnly, setChangedOnly] = useState(false);
 
   const load = useCallback(async () => {
     try { setAccounts(await apiRequest('/api/finance/accounts')); } catch (e) { onError(e); }
@@ -495,16 +512,55 @@ function AccountBalances({ onDone, onError }) {
     } catch (e) { onError(e); } finally { setBusy(false); }
   };
 
+  const all = useMemo(() => accounts || [], [accounts]);
+  const types = useMemo(() => [...new Set(all.map((a) => a.accountType).filter(Boolean))].sort(), [all]);
+  const changedIds = new Set(changed.map(([id]) => id));
+  const needle = search.trim().toLowerCase();
+  const key = ACCOUNT_SORTS[sort.col];
+  const shown = all
+    .filter((a) => !needle || [a.name, a.code].some((v) => String(v || '').toLowerCase().includes(needle)))
+    .filter((a) => !accountType || a.accountType === accountType)
+    .filter(ACCOUNT_OPENING_FILTERS[openingFilter].test)
+    .filter((a) => !changedOnly || changedIds.has(a.id))
+    .sort((a, b) => {
+      const x = key(a); const y = key(b);
+      return (x < y ? -1 : x > y ? 1 : String(a.name).localeCompare(String(b.name))) * sort.dir;
+    });
+  const filtered = accountType || openingFilter !== 'all' || changedOnly || needle;
+  const clearFilters = () => { setAccountType(''); setOpeningFilter('all'); setChangedOnly(false); setSearch(''); };
+
   if (!accounts) return <LoadingState />;
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="account-balance-filters">
+        <input className="input-field w-full sm:w-64" placeholder="Search account name or code" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select className="input-field w-auto" value={accountType} onChange={(e) => setAccountType(e.target.value)} aria-label="Filter by account type">
+          <option value="">All types</option>
+          {types.map((t) => <option key={t} value={t}>{t === 'upi' ? 'UPI' : t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
+        </select>
+        <select className="input-field w-auto" value={openingFilter} onChange={(e) => setOpeningFilter(e.target.value)} aria-label="Filter by opening balance">
+          {Object.entries(ACCOUNT_OPENING_FILTERS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+        </select>
+        <label className="inline-flex items-center gap-1 text-slate-600">
+          <input type="checkbox" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} /> Only rows I changed
+        </label>
+        <span className="ml-auto text-xs text-slate-500">
+          Showing {shown.length} of {all.length}
+          {filtered && <button type="button" className="ml-2 font-medium text-brand-700 hover:underline" onClick={clearFilters}>Clear filters</button>}
+        </span>
+      </div>
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th className="px-4 py-3">Account</th><th className="px-4 py-3">Type</th><th className="px-4 py-3 text-right">Opening balance</th></tr>
+            <tr>
+              <SortTh col="name" sort={sort} setSort={setSort} align="left">Account</SortTh>
+              <SortTh col="type" sort={sort} setSort={setSort} align="left">Type</SortTh>
+              <SortTh col="opening" sort={sort} setSort={setSort}>Opening balance</SortTh>
+            </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {accounts.map((a) => (
+            {!!all.length && !shown.length && <tr><td colSpan={3} className="px-4 py-8 text-center text-slate-400">No accounts match these filters.</td></tr>}
+            {shown.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-2 font-medium text-slate-900">{a.name}<div className="text-xs font-normal text-slate-500">{a.code}</div></td>
                 <td className="px-4 py-2 capitalize text-slate-600">{a.accountType}</td>
