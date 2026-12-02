@@ -5,6 +5,7 @@ import { config, isLocalNetworkOrigin } from './config/index.js';
 import { AppError, sendError } from './core/http.js';
 import { ROUTES } from './routes/registry.js';
 import { getDatabaseHealth } from './database/mongo.js';
+import { compressReplies } from './core/compress.js';
 
 /**
  * Build the Express application (no network listener) — used by the server
@@ -27,6 +28,7 @@ export function createApp() {
       return callback(new AppError(`Origin not allowed: ${origin}`, 403, 'CORS_BLOCKED'));
     },
   }));
+  app.use(compressReplies());
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true }));
 

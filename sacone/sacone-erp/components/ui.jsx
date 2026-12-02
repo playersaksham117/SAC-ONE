@@ -32,9 +32,24 @@ export function SystemBadge() {
   );
 }
 
-export function LoadingState({ message = 'Loading...' }) {
+/** Spinner + a few placeholder rows, shown while a screen's data loads. */
+export function LoadingState({ message = 'Loading…', rows = 5 }) {
   return (
-    <div className="flex items-center justify-center py-16 text-sm text-slate-500">{message}</div>
+    <div className="py-6" role="status" aria-live="polite" data-testid="loading-state">
+      <div className="mb-5 flex items-center justify-center gap-2 text-sm text-slate-500">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-600" aria-hidden />
+        {message}
+      </div>
+      <div className="space-y-2" aria-hidden>
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex animate-pulse items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-100">
+            <div className="h-3 w-1/4 rounded bg-slate-200" />
+            <div className="h-3 flex-1 rounded bg-slate-100" />
+            <div className="h-3 w-16 rounded bg-slate-200" />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
