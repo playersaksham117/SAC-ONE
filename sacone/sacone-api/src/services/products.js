@@ -3,6 +3,7 @@ import { getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService } from './index.js';
 import { periodFrom, periodText } from '../core/warranty.js';
+import { expandShortForms } from '../core/product-names.js';
 import {
   generateSku,
   ensureUniqueSku,
@@ -353,7 +354,8 @@ export const unitService = createLookupService(unitRepo, {
 
 function normalizeProductInput(data, { preserveSku = null } = {}) {
   return {
-    name: data.name?.trim(),
+    // MCB → MINIATURE CIRCUIT BREAKER (MCB), MCCB → MOULDED CASE CIRCUIT BREAKER (MCCB), …
+    name: expandShortForms(data.name?.trim()),
     sku: preserveSku ?? data.sku?.trim(),
     barcode: data.barcode?.trim() || null,
     categoryId: data.categoryId || null,
@@ -924,7 +926,7 @@ export class ProductService {
         if (!cells.some((c) => String(c).trim())) continue;
         const rowNo = i + 1;
         const row = Object.fromEntries(headers.map((h, idx) => [h, cells[idx] ?? '']));
-        const name = String(row.name || '').replace(/\s+/g, ' ').trim();
+        const name = expandShortForms(String(row.name || '').replace(/\s+/g, ' ').trim());
         const sku = String(row.sku || '').trim();
         const note = (list, message) => {
           list.push({ row: rowNo, name: name || null, sku: sku || null, message });
