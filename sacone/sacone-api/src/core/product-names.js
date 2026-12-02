@@ -20,6 +20,10 @@ const TERMS = [
 const CANONICAL = new Set(['MCCB', 'MCB']);
 /** Types with no short form that also go first: "POWER CONTACTOR MNX-25 25 A 3P". */
 const CONTACTOR = /(?:(?:POWER|CAPACITOR DUTY|CAPACITOR SWITCHING|REVERSING|VACUUM|MAGNETIC|MINI|AC|DC) )*CONTACTOR(?![A-Z])/i;
+/** "STANDARD DUTY BOX CAPACITOR LTBCD307B2 7.5 KVAR" (not the "CAPACITOR DUTY" of a contactor). */
+const CAPACITOR = /(?:(?:STANDARD|HEAVY|SUPER HEAVY|ULTRA HEAVY|GAS FILLED) DUTY )?(?:(?:BOX|CYLINDRICAL|CAN|POWER|PFC|APP|MPP|LT|HT|MOTOR RUN|CEILING|FAN|RUNNING|STARTING|EXHAUST) )*CAPACITOR(?!\s*DUTY)(?![A-Z])/i;
+/** Types with no short form, checked in this order. */
+const PLAIN_TYPES = [CONTACTOR, CAPACITOR];
 
 const titleCase = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
@@ -78,13 +82,16 @@ function moveTypeToFront(name) {
     if (OTHER_BEFORE.test(before) || ACCESSORY_AFTER.test(after)) return name;
     return `${term} ${before.trim()} ${after}`.replace(/\s{2,}/g, ' ').trim();
   }
-  const c = name.match(CONTACTOR);
-  if (c && c.index > 0) {
+  for (const type of PLAIN_TYPES) {
+    const c = name.match(type);
+    if (!c) continue;
+    if (c.index === 0) return name;
     const before = name.slice(0, c.index);
     const after = name.slice(c.index + c[0].length).trim();
-    if (!OTHER_BEFORE.test(before) && !ACCESSORY_AFTER.test(after) && !/^(COIL|CONTACTS?|SPARES?)(?![A-Z])/i.test(after)) {
+    if (!OTHER_BEFORE.test(before) && !ACCESSORY_AFTER.test(after) && !/^(COIL|CONTACTS?|SPARES?|BANK|PANEL)(?![A-Z])/i.test(after)) {
       return `${c[0]} ${before.trim()} ${after}`.replace(/\s{2,}/g, ' ').trim();
     }
+    return name;
   }
   return name;
 }
