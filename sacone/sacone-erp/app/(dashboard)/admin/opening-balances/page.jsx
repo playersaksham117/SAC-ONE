@@ -58,6 +58,45 @@ function parseStockCsv(text) {
   });
 }
 
+const STOCK_SORTS = {
+  name: (p) => p.name.toLowerCase(),
+  onHand: (p) => p.onHand,
+  openingQty: (p) => p.openingQty,
+  cost: (p) => p.purchasePrice,
+};
+
+const STOCK_FILTERS = {
+  all: { label: 'All stock', test: () => true },
+  inStock: { label: 'In stock (> 0)', test: (p) => p.onHand > 0 },
+  zero: { label: 'Zero stock', test: (p) => p.onHand === 0 },
+  negative: { label: 'Negative stock', test: (p) => p.onHand < 0 },
+};
+
+const OPENING_FILTERS = {
+  all: { label: 'Opening: all', test: () => true },
+  posted: { label: 'Opening posted', test: (p) => p.openingQty > 0 },
+  notPosted: { label: 'No opening yet', test: (p) => !p.openingQty },
+  noCost: { label: 'No cost price', test: (p) => !p.purchasePrice },
+};
+
+/** A table header that sorts by `col`: first click ascending (A→Z, low→high), next click reverses. */
+function SortTh({ col, sort, setSort, align = 'right', children }) {
+  const active = sort.col === col;
+  return (
+    <th className={`px-4 py-3 ${align === 'left' ? 'text-left' : 'text-right'}`} aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        className={`inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide hover:text-slate-900 ${active ? 'text-slate-900' : ''}`}
+        onClick={() => setSort((s) => ({ col, dir: s.col === col ? -s.dir : 1 }))}
+        title="Sort"
+      >
+        {children}
+        <span className={active ? '' : 'text-slate-300'} aria-hidden>{active ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  );
+}
+
 function OpeningStock({ onDone, onError }) {
   const { session } = useAuth();
   // Only the owner may correct opening stock already posted.
@@ -71,6 +110,12 @@ function OpeningStock({ onDone, onError }) {
   const [asOfDate, setAsOfDate] = useState(today());
   const [csv, setCsv] = useState('');
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState({ col: 'name', dir: 1 });
+  const [category, setCategory] = useState('');
+  const [brand, setBrand] = useState('');
+  const [stockFilter, setStockFilter] = useState('all');
+  const [openingFilter, setOpeningFilter] = useState('all');
+  const [enteredOnly, setEnteredOnly] = useState(false);
 
   useEffect(() => {
     apiRequest('/api/warehouses').then((w) => {
@@ -93,6 +138,27 @@ function OpeningStock({ onDone, onError }) {
   const lines = Object.entries(entries)
     .map(([productId, e]) => ({ productId, quantity: num(e.quantity), unitCost: num(e.unitCost) }))
     .filter((l) => l.quantity > 0);
+
+  const items = useMemo(() => sheet?.items || [], [sheet]);
+  const categories = useMemo(() => [...new Set(items.map((p) => p.category).filter(Boolean))].sort(), [items]);
+  const brands = useMemo(() => [...new Set(items.map((p) => p.brand).filter(Boolean))].sort(), [items]);
+  const needle = search.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const key = STOCK_SORTS[sort.col];
+    return items
+      .filter((p) => !needle || [p.name, p.sku, p.barcode].some((v) => String(v || '').toLowerCase().includes(needle)))
+      .filter((p) => !category || (category === '-' ? !p.category : p.category === category))
+      .filter((p) => !brand || (brand === '-' ? !p.brand : p.brand === brand))
+      .filter(STOCK_FILTERS[stockFilter].test)
+      .filter(OPENING_FILTERS[openingFilter].test)
+      .filter((p) => !enteredOnly || num(entries[p.id]?.quantity) > 0)
+      .sort((a, b) => {
+        const x = key(a); const y = key(b);
+        return (x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name)) * sort.dir;
+      });
+  }, [items, needle, category, brand, stockFilter, openingFilter, enteredOnly, entries, sort]);
+  const filtered = category || brand || stockFilter !== 'all' || openingFilter !== 'all' || enteredOnly || needle;
+  const clearFilters = () => { setCategory(''); setBrand(''); setStockFilter('all'); setOpeningFilter('all'); setEnteredOnly(false); setSearch(''); };
 
   const post = async (payload, label) => {
     if (!window.confirm(`Post ${label} into ${sheet?.warehouse?.name || 'the warehouse'} as of ${asOfDate}? Stock increases immediately and SAC-POS phones receive it.`)) return;
@@ -136,24 +202,52 @@ function OpeningStock({ onDone, onError }) {
         <button type="button" className="btn-secondary" onClick={load}>Search</button>
       </Toolbar>
 
+      {sheet && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="opening-stock-filters">
+          <select className="input-field w-auto" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by category">
+            <option value="">All categories</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            <option value="-">No category</option>
+          </select>
+          <select className="input-field w-auto" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Filter by brand">
+            <option value="">All brands</option>
+            {brands.map((b) => <option key={b} value={b}>{b}</option>)}
+            <option value="-">No brand</option>
+          </select>
+          <select className="input-field w-auto" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} aria-label="Filter by stock">
+            {Object.entries(STOCK_FILTERS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+          </select>
+          <select className="input-field w-auto" value={openingFilter} onChange={(e) => setOpeningFilter(e.target.value)} aria-label="Filter by opening stock">
+            {Object.entries(OPENING_FILTERS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+          </select>
+          <label className="inline-flex items-center gap-1 text-slate-600">
+            <input type="checkbox" checked={enteredOnly} onChange={(e) => setEnteredOnly(e.target.checked)} /> Only rows I filled in
+          </label>
+          <span className="ml-auto text-xs text-slate-500">
+            Showing {shown.length} of {items.length}
+            {filtered && <button type="button" className="ml-2 font-medium text-brand-700 hover:underline" onClick={clearFilters}>Clear filters</button>}
+          </span>
+        </div>
+      )}
+
       {!sheet ? <LoadingState /> : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Product</th>
-                <th className="px-4 py-3 text-right">In stock</th>
-                <th className="px-4 py-3 text-right">Opening posted</th>
+                <SortTh col="name" sort={sort} setSort={setSort} align="left">Product</SortTh>
+                <SortTh col="onHand" sort={sort} setSort={setSort}>In stock</SortTh>
+                <SortTh col="openingQty" sort={sort} setSort={setSort}>Opening posted</SortTh>
                 <th className="px-4 py-3 text-right">Opening qty</th>
-                <th className="px-4 py-3 text-right">Cost price</th>
+                <SortTh col="cost" sort={sort} setSort={setSort}>Cost price</SortTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {sheet.items.map((p) => (
+              {shown.map((p) => (
                 <tr key={p.id}>
                   <td className="px-4 py-2">
                     <div className="font-medium text-slate-900">{p.name}</div>
-                    <div className="text-xs text-slate-500">{p.sku}{p.barcode ? ` · ${p.barcode}` : ''}</div>
+                    <div className="text-xs text-slate-500">{p.sku}{p.barcode ? ` · ${p.barcode}` : ''}{p.brand ? ` · ${p.brand}` : ''}</div>
                   </td>
                   <td className="px-4 py-2 text-right">{p.onHand}</td>
                   <td className={`px-4 py-2 text-right ${p.openingQty ? 'text-amber-700' : 'text-slate-400'}`}>
@@ -181,7 +275,8 @@ function OpeningStock({ onDone, onError }) {
                   </td>
                 </tr>
               ))}
-              {!sheet.items.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No products. Add products first (Operations → Products).</td></tr>}
+              {!!items.length && !shown.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No products match these filters.</td></tr>}
+              {!items.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No products. Add products first (Operations → Products).</td></tr>}
             </tbody>
           </table>
         </div>
