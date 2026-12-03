@@ -7,6 +7,7 @@ import { checkForUpdate } from '../lib/appUpdate';
 import type { SyncMeta } from '../domain/types';
 import { useCart } from '../store/cart';
 import { useCatalog, type LocalCustomer } from '../store/catalog';
+import { pullCustomers } from './customerPull';
 import { pullProducts } from './productPull';
 import { deviceConfig, useDevice } from '../store/device';
 import { pendingCount, useLedger } from '../store/ledger';
@@ -43,7 +44,6 @@ export const useSyncStatus = create<SyncStatusState>(() => ({
 }));
 
 const BATCH = 50;
-const EPOCH_CURSOR = '1970-01-01T00:00:00.000Z';
 let running: Promise<void> | null = null;
 let again = false;
 
@@ -204,22 +204,10 @@ async function runCycle(): Promise<void> {
     const pulled = await pullProducts((since, page) => sync.products(pullCfg, since, page));
     const productCursor = pulled.cursor;
     const pulledProducts = pulled.pulled;
-    let customerCursor: string | undefined;
-    for (let page = 1; page < 200; page++) {
-      const res = await sync.customers(cfg, useCatalog.getState().customerCursor, page);
-      customerCursor ??= res.server_time;
-      // The phone holds fewer customers than the ERP (missed while offline / clock skew): pull all again.
-      const held = Object.values(useCatalog.getState().customers).filter((c) => !(c as LocalCustomer).isLocal).length;
-      if (page === 1 && res.all_total != null && held + res.customers.length < res.all_total && useCatalog.getState().customerCursor !== EPOCH_CURSOR) {
-        useCatalog.getState().setCursors({ customerCursor: EPOCH_CURSOR });
-        page = 0;
-        continue;
-      }
-      const remap = useCatalog.getState().applyCustomers(res.customers);
+    const { cursor: customerCursor } = await pullCustomers((since, page) => sync.customers(pullCfg, since, page), (remap) => {
       const cartCustomer = useCart.getState().customerId;
       if (cartCustomer && remap[cartCustomer]) useCart.getState().setCustomer(remap[cartCustomer]);
-      if (!res.has_more) break;
-    }
+    });
     useCatalog.getState().setCursors({ productCursor, customerCursor });
     try {
       useCatalog.getState().setMinPrices((await sync.minPrices(cfg)).prices);

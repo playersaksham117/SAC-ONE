@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { formatMoney, formatQty } from '../../domain/money';
 import { usePendingQty } from '../../lib/useSyncInfo';
-import { searchProducts, useCatalog } from '../../store/catalog';
+import { searchProducts, useCatalog, useProducts } from '../../store/catalog';
 import { useDevice } from '../../store/device';
 import { Badge, Card, Chip, Empty, Header, IconButton, Row, Screen, SearchBar, StatTile, colors, font, space } from '../../ui/components';
 import { router } from 'expo-router';
@@ -10,7 +10,7 @@ import { router } from 'expo-router';
 type Filter = 'all' | 'low' | 'out';
 
 export default function Stock() {
-  const products = useCatalog((s) => s.products);
+  const products = useProducts((s) => s.products);
   const lastPullAt = useCatalog((s) => s.lastPullAt);
   const warehouse = useDevice((s) => s.info?.warehouse?.name);
   const pending = usePendingQty();

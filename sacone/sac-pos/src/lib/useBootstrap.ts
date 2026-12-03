@@ -5,7 +5,7 @@ import { ApiError } from '../api/client';
 import { sync } from '../api/sacone';
 import { sweepSharedDocuments } from '../services/documentShare';
 import { useCart } from '../store/cart';
-import { useCatalog } from '../store/catalog';
+import { useCatalog, useProducts } from '../store/catalog';
 import { deviceConfig, useDevice } from '../store/device';
 import { useLedger } from '../store/ledger';
 import { useSession } from '../store/session';
@@ -17,14 +17,19 @@ const LIVE_RETRY_MS = 5_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Waits for every persisted store + the secure device key, then keeps sync running. */
+/** Waits for every persisted store, the stored product catalogue and the secure device key, then keeps sync running. */
 export function useBootstrap(): boolean {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     const hydrated = () => STORES.every((s) => s.persist.hasHydrated());
+    let started = false;
     const finish = async () => {
+      if (started) return;
+      started = true;
+      // after the stores: an update moves the old catalogue into the database while hydrating
+      await useProducts.getState().load();
       await useDevice.getState().loadSecret();
       if (!cancelled) setReady(true);
     };

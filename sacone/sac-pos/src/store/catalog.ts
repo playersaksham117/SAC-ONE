@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { ServerCustomer, ServerProduct } from '../api/sacone';
+import type { ServerCustomer } from '../api/sacone';
 import type { Customer, Product, SyncState } from '../domain/types';
 import { normalizePhone } from '../domain/validation';
 import { jsonStorage } from './persist';
-import { periodOf } from '../domain/warranty';
+import { useProducts } from './products';
+
+// Products moved to their own store (one database row each); these stay importable from here.
+export { findByCode, mapServerProduct, searchProducts, searchText, useProducts } from './products';
 
 export const EPOCH = '1970-01-01T00:00:00.000Z';
 
@@ -16,7 +19,6 @@ export interface LocalCustomer extends Customer {
 }
 
 interface CatalogState {
-  products: Record<string, Product>;
   customers: Record<string, Customer | LocalCustomer>;
   productCursor: string;
   customerCursor: string;
@@ -24,42 +26,14 @@ interface CatalogState {
   /** productId → minimum selling price (before GST), from ERP Product Master. */
   minPrices: Record<string, number>;
   setMinPrices: (prices: Record<string, number>) => void;
-  applyProducts: (rows: ServerProduct[]) => void;
-  /** After a full pull: drop products the server did not send (removed, or from another firm). */
-  keepOnlyProducts: (ids: Set<string>) => number;
   /** Returns localId → serverId for local customers now superseded by their ERP record. */
   applyCustomers: (rows: ServerCustomer[]) => Record<string, string>;
   setCursors: (c: { productCursor?: string; customerCursor?: string }) => void;
   addLocalCustomer: (c: LocalCustomer) => void;
   markCustomers: (updates: { id: string; sync: SyncState; syncError?: string | null }[]) => void;
   adjustOutstanding: (customerId: string, delta: number) => void;
+  /** Forget everything pulled from the ERP (products included) and pull it all again. */
   reset: () => void;
-}
-
-export function mapServerProduct(p: ServerProduct): Product {
-  return {
-    id: p.uuid,
-    name: p.name,
-    sku: p.sku,
-    barcode: p.barcode,
-    category: p.category,
-    brand: p.brand,
-    unit: p.unit || 'PCS',
-    hsn: p.hsn,
-    gstRate: Number(p.gst_rate || 0),
-    mrp: Number(p.mrp || 0),
-    price: Number(p.selling_price || 0),
-    minPrice: p.min_selling_price != null ? Number(p.min_selling_price) : null,
-    itemType: p.item_type === 'service' ? 'service' : 'goods',
-    warranty: periodOf(p.warranty_value, p.warranty_unit),
-    guarantee: periodOf(p.guarantee_value, p.guarantee_unit),
-    shortDescription: p.short_description || null,
-    description: p.description || null,
-    onHand: Number(p.current_stock || 0),
-    available: Number(p.available_stock ?? p.current_stock ?? 0),
-    isActive: p.is_active !== false && p.approval_status !== 'rejected',
-    updatedAt: p.updated_at,
-  };
 }
 
 /** A bill / quotation with its buyer's address filled from the customer list when the bill has none. */
@@ -92,10 +66,31 @@ export function mapServerCustomer(c: ServerCustomer): Customer {
   };
 }
 
+type LegacyCatalog = Partial<CatalogState> & { products?: Record<string, Product> };
+
+/**
+ * Up to v1 every product was kept in this store's one AsyncStorage blob. They are moved into the
+ * device database before the blob is written again without them (zustand saves the migrated
+ * state right after this returns), so an update loses nothing and needs no new pull. If the
+ * database cannot take them, they stay in memory and the next sync pulls every product again.
+ */
+export async function migrateCatalog(state: LegacyCatalog | null, from: number): Promise<LegacyCatalog | null> {
+  if (!state || typeof state !== 'object') return state;
+  const { products, ...rest } = state;
+  const next: LegacyCatalog = from < 1 ? { ...rest, productCursor: EPOCH } : rest;
+  const list = Object.values(products ?? {}).filter((p) => p && typeof p === 'object' && p.id);
+  if (!list.length) return next;
+  try {
+    await useProducts.getState().putProducts(list);
+  } catch {
+    return { ...next, productCursor: EPOCH };
+  }
+  return next;
+}
+
 export const useCatalog = create<CatalogState>()(
   persist(
-    (set, get) => ({
-      products: {},
+    (set) => ({
       customers: {},
       minPrices: {},
 
@@ -105,30 +100,6 @@ export const useCatalog = create<CatalogState>()(
       productCursor: EPOCH,
       customerCursor: EPOCH,
       lastPullAt: null,
-
-      applyProducts(rows) {
-        if (!rows.length) return;
-        set((s) => {
-          const products = { ...s.products };
-          for (const r of rows) {
-            if (!r.uuid || (r.approval_status === 'rejected' && !products[r.uuid])) continue;
-            products[r.uuid] = mapServerProduct(r);
-          }
-          return { products };
-        });
-      },
-
-      keepOnlyProducts(ids) {
-        const gone = Object.keys(get().products).filter((id) => !ids.has(id));
-        if (gone.length) {
-          set((s) => {
-            const products = { ...s.products };
-            for (const id of gone) delete products[id];
-            return { products };
-          });
-        }
-        return gone.length;
-      },
 
       applyCustomers(rows) {
         const remap: Record<string, string> = {};
@@ -184,52 +155,22 @@ export const useCatalog = create<CatalogState>()(
       },
 
       reset() {
-        set({ products: {}, customers: {}, minPrices: {}, productCursor: EPOCH, customerCursor: EPOCH, lastPullAt: null });
+        set({ customers: {}, minPrices: {}, productCursor: EPOCH, customerCursor: EPOCH, lastPullAt: null });
+        // a database that cannot be cleared keeps old rows; the next full pull drops them
+        useProducts.getState().reset().catch(() => undefined);
       },
     }),
     {
       name: 'sacpos.catalog',
       storage: jsonStorage,
       // v1: products carry their description (searched): pull every product once more
-      version: 1,
-      migrate: (state, from) => (from < 1 && state && typeof state === 'object' ? { ...(state as object), productCursor: EPOCH } : state) as never,
+      // v2: products live in the device database (one row each), not in this blob
+      version: 2,
+      partialize: ({ customers, productCursor, customerCursor, lastPullAt, minPrices }) => ({ customers, productCursor, customerCursor, lastPullAt, minPrices }),
+      migrate: (state, from) => migrateCatalog(state as LegacyCatalog | null, from) as never,
     },
   ),
 );
-
-/**
- * Products matching every word typed, in any order, in the name, SKU, barcode, brand, HSN,
- * category or description ("copper lug 16", "ascon ferrule 25"). The exact barcode / SKU comes first, then names
- * starting with what was typed, then the phrase as typed, then names holding most words whole.
- */
-export function searchProducts(products: Record<string, Product>, query: string, limit = 60): Product[] {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
-  const all = Object.values(products).filter((p) => p.isActive);
-  if (!q) return all.sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit);
-  const words = q.split(' ').slice(0, 8);
-  const hay = (p: Product) => [p.name, p.sku, p.barcode, p.brand, p.hsn, p.category, p.shortDescription, p.description].filter(Boolean).join(' ').toLowerCase();
-  const exact = all.filter((p) => p.barcode?.toLowerCase() === q || p.sku.toLowerCase() === q);
-  const rank = (p: Product) => {
-    const name = p.name.toLowerCase();
-    const tier = name.startsWith(q) ? 0 : name.includes(q) ? 1 : 2;
-    const padded = ` ${name.replace(/,/g, ' ')} `;
-    const whole = words.filter((w) => padded.includes(` ${w} `)).length;
-    return { tier, whole };
-  };
-  const rest = all
-    .filter((p) => !exact.includes(p))
-    .map((p) => ({ p, h: hay(p) }))
-    .filter(({ h }) => words.every((w) => h.includes(w)))
-    .map(({ p }) => ({ p, r: rank(p) }))
-    .sort((a, b) => a.r.tier - b.r.tier || b.r.whole - a.r.whole || a.p.name.localeCompare(b.p.name))
-    .map(({ p }) => p);
-  return [...exact, ...rest].slice(0, limit);
-}
-
-export function findByCode(products: Record<string, Product>, code: string): Product | null {
-  const c = code.trim().toLowerCase();
-  return Object.values(products).find((p) => p.barcode?.toLowerCase() === c || p.sku.toLowerCase() === c) ?? null;
-}
 
 /**
  * Customers matching every word typed, in the name, address, city, state, phone, GSTIN or code:

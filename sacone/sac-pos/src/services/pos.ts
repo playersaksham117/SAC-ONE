@@ -9,7 +9,7 @@ import {
   type CheckResult, type CustomerDraft,
 } from '../domain/validation';
 import { useCart } from '../store/cart';
-import { useCatalog, type LocalCustomer } from '../store/catalog';
+import { useCatalog, useProducts, type LocalCustomer } from '../store/catalog';
 import { useDevice } from '../store/device';
 import { pendingQty, useLedger } from '../store/ledger';
 import { currentUser } from '../store/session';
@@ -77,7 +77,7 @@ export function checkCheckout(payments: Payment[]): CheckResult {
     totals: cartTotals(),
     payments,
     customer: cartCustomer(),
-    products: useCatalog.getState().products,
+    products: useProducts.getState().products,
     pendingQty: pendingQty(ledger.sales, ledger.returns),
     allowNegativeStock: Boolean(useDevice.getState().info?.settings.allowNegativeStock),
     canOverridePrice: can(user?.permissions, 'overridePrice'),

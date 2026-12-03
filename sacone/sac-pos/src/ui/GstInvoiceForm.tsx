@@ -13,7 +13,7 @@ import { useCartTotals } from '../lib/useCartTotals';
 import { holdCurrentBill, saveQuotation } from '../services/pos';
 import { lineKey, useCart } from '../store/cart';
 import { nextTap, usePrefs, type TapTrack } from '../store/prefs';
-import { findByCode, searchProducts, useCatalog } from '../store/catalog';
+import { findByCode, searchProducts, useProducts } from '../store/catalog';
 import { useDevice } from '../store/device';
 import { useCan } from '../store/session';
 import { usePendingQty } from '../lib/useSyncInfo';
@@ -147,7 +147,7 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
 
 export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
   const { totals, customer, lines, invoiceDiscount } = useCartTotals();
-  const products = useCatalog((s) => s.products);
+  const products = useProducts((s) => s.products);
   const pending = usePendingQty();
   const company = useDevice((s) => s.info?.company);
   const canOverride = useCan('overridePrice');

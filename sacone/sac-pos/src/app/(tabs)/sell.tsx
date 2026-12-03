@@ -11,7 +11,8 @@ import { usePendingQty, useSyncBadge } from '../../lib/useSyncInfo';
 import { useCartTotals } from '../../lib/useCartTotals';
 import { GST_BILLS_HERE, lineKey, useCart } from '../../store/cart';
 import { nextTap, usePrefs, type TapTrack } from '../../store/prefs';
-import { findByCode, searchProducts, useCatalog } from '../../store/catalog';
+import { findByCode, searchProducts, useProducts } from '../../store/catalog';
+import { useDebounced } from '../../lib/useDebounced';
 import { CartPanel } from '../cart';
 import { GstInvoiceForm } from '../../ui/GstInvoiceForm';
 import { useHotkeys, useProductColumns, useWide } from '../../ui/layout';
@@ -43,7 +44,7 @@ function stockTone(available: number) {
 
 export default function Sell() {
   const user = useCurrentUser();
-  const products = useCatalog((s) => s.products);
+  const products = useProducts((s) => s.products);
   const pending = usePendingQty();
   const lines = useCart((s) => s.lines);
   const mode = useCart((s) => s.mode);
@@ -66,6 +67,8 @@ export default function Sell() {
   const heldCount = useLedger((s) => s.held.length);
   const badge = useSyncBadge();
   const [query, setQuery] = useState('');
+  // search runs once typing pauses, not on every key (a scanner's Enter still looks up at once)
+  const searchFor = useDebounced(query, 150);
   const [category, setCategory] = useState<string | null>(null);
   const wide = useWide();
   const columns = useProductColumns();
@@ -86,9 +89,9 @@ export default function Sell() {
   }, [products]);
 
   const results = useMemo(() => {
-    const list = searchProducts(products, query, 200);
+    const list = searchProducts(products, searchFor, 200);
     return category ? list.filter((p) => p.category === category) : list;
-  }, [products, query, category]);
+  }, [products, searchFor, category]);
 
   // a product on two lines (triple tap) shows its total; the quantity prompt edits its last line
   const qtyInCart = useMemo(() => {
@@ -140,7 +143,8 @@ export default function Sell() {
   const submitSearch = () => {
     const code = query.trim();
     if (!code) return;
-    const hit = findByCode(products, code) ?? (results.length === 1 ? results[0] : null);
+    const now = searchFor === query ? results : searchProducts(products, query, 200).filter((p) => !category || p.category === category);
+    const hit = findByCode(products, code) ?? (now.length === 1 ? now[0] : null);
     if (hit) {
       addProduct(hit);
       setQuery('');

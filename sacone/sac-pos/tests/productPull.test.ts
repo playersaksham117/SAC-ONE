@@ -13,7 +13,7 @@ vi.mock('../src/store/persist', async () => {
   };
 });
 import type { ServerProduct } from '../src/api/sacone';
-import { EPOCH, useCatalog } from '../src/store/catalog';
+import { EPOCH, useCatalog, useProducts } from '../src/store/catalog';
 import { pullProducts, type ProductPage } from '../src/sync/productPull';
 
 const prod = (uuid: string, extra: Partial<ServerProduct> = {}) =>
@@ -30,50 +30,53 @@ function server(all: ServerProduct[], changed: ServerProduct[] = []) {
   return { fetchPage, calls };
 }
 
-beforeEach(() => useCatalog.getState().reset());
+beforeEach(async () => {
+  useCatalog.getState().reset();
+  await useProducts.getState().reset();
+});
 
 describe('pulling products onto the phone', () => {
   it('first pull takes everything', async () => {
     const s = server([prod('a'), prod('b')]);
     const r = await pullProducts(s.fetchPage);
-    expect(Object.keys(useCatalog.getState().products).sort()).toEqual(['a', 'b']);
+    expect(Object.keys(useProducts.getState().products).sort()).toEqual(['a', 'b']);
     expect(r.cursor).toBe('2026-11-05T12:00:00.000Z');
     expect(s.calls).toEqual([EPOCH]);
   });
 
   it('an up-to-date phone only pulls what changed', async () => {
-    useCatalog.getState().applyProducts([prod('a'), prod('b')]);
+    await useProducts.getState().applyProducts([prod('a'), prod('b')]);
     useCatalog.getState().setCursors({ productCursor: '2026-11-05T11:00:00.000Z' });
     const s = server([prod('a'), prod('b', { selling_price: 99 })], [prod('b', { selling_price: 99 })]);
     const r = await pullProducts(s.fetchPage);
     expect(s.calls).toEqual(['2026-11-05T11:00:00.000Z']);
     expect(r.removed).toBe(0);
-    expect(useCatalog.getState().products.b.price).toBe(99);
+    expect(useProducts.getState().products.b.price).toBe(99);
   });
 
   it('products the ERP does not have (another firm, removed) are dropped', async () => {
-    useCatalog.getState().applyProducts([prod('a'), prod('old-firm-1'), prod('old-firm-2')]);
+    await useProducts.getState().applyProducts([prod('a'), prod('old-firm-1'), prod('old-firm-2')]);
     useCatalog.getState().setCursors({ productCursor: '2026-11-05T11:00:00.000Z' });
     const s = server([prod('a'), prod('b')]);
     const r = await pullProducts(s.fetchPage);
     expect(s.calls).toEqual(['2026-11-05T11:00:00.000Z', EPOCH]);
-    expect(Object.keys(useCatalog.getState().products).sort()).toEqual(['a', 'b']);
+    expect(Object.keys(useProducts.getState().products).sort()).toEqual(['a', 'b']);
     expect(r.removed).toBe(2);
   });
 
   it('a phone missing products pulls them all again', async () => {
-    useCatalog.getState().applyProducts([prod('a')]);
+    await useProducts.getState().applyProducts([prod('a')]);
     useCatalog.getState().setCursors({ productCursor: '2026-11-05T11:00:00.000Z' });
     await pullProducts(server([prod('a'), prod('b'), prod('c')]).fetchPage);
-    expect(Object.keys(useCatalog.getState().products).sort()).toEqual(['a', 'b', 'c']);
+    expect(Object.keys(useProducts.getState().products).sort()).toEqual(['a', 'b', 'c']);
   });
 
   it('an older server (no all_total) works as before', async () => {
-    useCatalog.getState().applyProducts([prod('a'), prod('x')]);
+    await useProducts.getState().applyProducts([prod('a'), prod('x')]);
     useCatalog.getState().setCursors({ productCursor: '2026-11-05T11:00:00.000Z' });
     const fetchPage = async (): Promise<ProductPage> => ({ products: [], has_more: false, server_time: 'T' });
     const r = await pullProducts(fetchPage);
     expect(r.removed).toBe(0);
-    expect(Object.keys(useCatalog.getState().products)).toHaveLength(2);
+    expect(Object.keys(useProducts.getState().products)).toHaveLength(2);
   });
 });

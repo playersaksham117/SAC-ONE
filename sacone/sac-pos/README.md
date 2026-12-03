@@ -125,7 +125,9 @@ sac-pos/
 │                         #   cart, checkout, sale/[id], return/[id], customer/*, scan
 ├── src/domain/           # pure logic: types, money, tax (mirrors server), permissions, validation, payloads
 ├── src/services/pos.ts   # use-cases: completeSale, createReturn, createCustomer, collectPayment, daySummary
-├── src/store/            # zustand + AsyncStorage: device, session, catalog, ledger, cart
+├── src/store/            # zustand + AsyncStorage: device, session, catalog (customers, cursors), ledger, cart;
+│                         #   products.ts: the product list, read once from the device database, and its search index
+├── src/storage/          # productDb: products one row each (SQLite on phones, IndexedDB on web); secure keys
 ├── src/sync/engine.ts    # push → pull cycle, cursors, local→ERP customer remap
 ├── src/api/              # typed SACONE client (/api/auth, /api/v1/sync)
 ├── src/ui/               # design system components, PIN pad, dialogs

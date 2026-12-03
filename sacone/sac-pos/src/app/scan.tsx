@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { useCart } from '../store/cart';
-import { findByCode, useCatalog } from '../store/catalog';
+import { findByCode, useProducts } from '../store/catalog';
 import { Badge, Button, Empty, Header, Screen, font, space } from '../ui/components';
 import { goBack } from '../lib/nav';
 
@@ -16,7 +16,7 @@ export default function Scan() {
     const now = Date.now();
     if (now < cooldown.current) return;
     cooldown.current = now + 1500;
-    const product = findByCode(useCatalog.getState().products, data);
+    const product = findByCode(useProducts.getState().products, data);
     if (!product) {
       setLast({ ok: false, text: `No product with code ${data}` });
       return;

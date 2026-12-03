@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { Product } from '../domain/types';
 import { LABEL_SIZES, barcodeValue, labelSettingsFrom, labelsHtml, type LabelProduct } from '../lib/labels';
-import { searchProducts, useCatalog } from '../store/catalog';
+import { searchProducts, useProducts } from '../store/catalog';
 import { useDevice } from '../store/device';
 import { Banner, Button, Card, Chip, Header, Row, Screen, SearchBar, SectionTitle, Stepper, colors, font, space } from '../ui/components';
 import { printDocument } from '../lib/printDocument';
@@ -23,7 +23,7 @@ const PT_PER_MM = 72 / 25.4;
  */
 export default function Labels() {
   const params = useLocalSearchParams<{ productId?: string }>();
-  const products = useCatalog((s) => s.products);
+  const products = useProducts((s) => s.products);
   const info = useDevice((s) => s.info);
   const defaults = useMemo(() => {
     const l = info?.settings?.labels;
