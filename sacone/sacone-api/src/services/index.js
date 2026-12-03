@@ -8,6 +8,10 @@ import { getCoreDatabase } from '../database/connection.js';
 import { currentFirmId, runWithFirm } from '../database/context.js';
 import { firmService } from './firms.js';
 import { ensureFirmRoles, FIRM_ADMIN, GROUP_OWNER } from '../database/firm-identity.js';
+import {
+  assertNotLocked, recordFailure, clearFailures,
+  passwordChangeRequired, requirePasswordChange, passwordChanged,
+} from '../core/login-guard.js';
 
 const userRepo = repos.users;
 const sessionRepo = repos.sessions;
@@ -41,15 +45,21 @@ export class AuthService {
       throw new AppError('Email and password are required', 400);
     }
 
+    assertNotLocked(email);
     const userRow = userRepo.findByEmailWithPassword(email);
     if (!userRow || !userRow.is_active) {
+      recordFailure(email);
       throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
 
-    const valid = bcrypt.compareSync(password, userRow.password_hash);
+    const valid = bcrypt.compareSync(String(password), userRow.password_hash);
     if (!valid) {
+      recordFailure(email);
       throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
+    clearFailures(email);
+    // The setup password is printed in the docs: it has to be replaced before the ERP opens.
+    if (String(password) === String(config.defaultAdmin?.password || '')) requirePasswordChange(userRow.id);
     return this.openSession(userRow, req, { firmId, financialYear });
   }
 
@@ -115,6 +125,7 @@ export class AuthService {
       },
       permissions,
       company,
+      mustChangePassword: passwordChangeRequired(userRow.id),
     };
   }
 
@@ -126,7 +137,9 @@ export class AuthService {
     }
     if (String(newPassword || '').length < 8) throw new AppError('New password must be at least 8 characters', 400);
     if (newPassword === currentPassword) throw new AppError('Choose a password different from the current one', 400);
+    if (newPassword === String(config.defaultAdmin?.password || '')) throw new AppError('Choose a password other than the setup password', 400);
     userRepo.update(row.id, { passwordHash: bcrypt.hashSync(newPassword, 10) });
+    passwordChanged(row.id);
     auditRepo.create({
       userId: row.id, userName: row.full_name, action: 'change_password', module: 'core',
       recordType: 'user', recordId: row.id, ...getRequestMeta(req),
@@ -178,6 +191,7 @@ export class AuthService {
       permissions,
       company,
       expiresAt: session.expires_at,
+      mustChangePassword: passwordChangeRequired(session.user_id),
     };
   }
 

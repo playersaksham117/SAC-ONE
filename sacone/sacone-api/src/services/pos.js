@@ -520,7 +520,12 @@ export class PosService {
     return istToIso(billDate, '12:00');
   }
 
+  /** One bill is written all-or-nothing: sale, lines, stock, ledger and audit in one transaction. */
   checkout(data, actor, req, options = {}) {
+    return getDatabase().transaction(() => this.#checkout(data, actor, req, options))();
+  }
+
+  #checkout(data, actor, req, options = {}) {
     // Admin date control: the bill is dated (and numbered in the financial year of) the chosen day.
     if (data.billDate) {
       const at = this.#billDateIso(String(data.billDate), actor);
@@ -1168,7 +1173,12 @@ export class PosService {
     return updated;
   }
 
+  /** A return is written all-or-nothing, like a bill. */
   createReturn(data, actor, req) {
+    return getDatabase().transaction(() => this.#createReturn(data, actor, req))();
+  }
+
+  #createReturn(data, actor, req) {
     authService.checkPermission(actor.permissions, 'pos.returns.create');
 
     const sale = saleRepo.findById(data.saleId);

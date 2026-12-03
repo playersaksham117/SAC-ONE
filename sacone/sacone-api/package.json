@@ -17,6 +17,7 @@
     "cloud:status": "node src/scripts/cloud.js status",
     "cloud:export": "node src/scripts/cloud.js export",
     "cloud:verify": "node src/scripts/cloud.js verify",
+    "test": "node --test \"test/*.test.js\" && node scripts/test-document-share.js",
     "test:pos": "node scripts/test-pos-scenarios.js",
     "test:pos-sync": "node scripts/test-pos-sync.js",
     "test:document-share": "node scripts/test-document-share.js"

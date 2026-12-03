@@ -1,0 +1,36 @@
+# SACONE API: run the test suite (node --test on throwaway SQLite databases) on every change.
+name: SACONE API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sacone/sacone-api/**'
+      - '.github/workflows/sacone-api.yml'
+  pull_request:
+    paths:
+      - 'sacone/sacone-api/**'
+      - '.github/workflows/sacone-api.yml'
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: sacone/sacone-api
+
+jobs:
+  test:
+    name: API tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sacone/sacone-api/package-lock.json
+      - run: npm ci
+      - run: npm test
+        env:
+          MONGODB_URI: ''
+          AUTO_MAINTENANCE: 'off'

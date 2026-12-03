@@ -42,12 +42,12 @@ timeout /t 12 /nobreak >nul
 start "" http://localhost:3000
 
 echo.
-echo  ERP         : http://erp.sacone.local    or http://localhost:3000   (admin@sacone.local / Admin@123)
+echo  ERP         : http://erp.sacone.local    or http://localhost:3000   (your ERP login)
 echo  Owner app   : http://owner.sacone.local  or http://localhost:3001   (owner key)
 echo  SAC-POS web : http://pos.sacone.local    or http://localhost:3002   (pair like a phone, then Login ID + PIN)
 echo  (*.sacone.local needs a one-time hosts entry: see local-server\README.md)
-echo  SAC-POS     : ERP - POS Devices ^& Sync - Register device, then on the phone enter
-echo                the server URL with this PC's LAN IP (see below) and the device key.
+echo  SAC-POS     : ERP - POS Devices ^& Sync - Connect a device, then on the phone enter
+echo                the server URL with this PC's LAN IP (see below) and the pairing code.
 echo.
 echo  This PC's IP addresses:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /C:"IPv4"') do for /f "tokens=*" %%b in ("%%a") do echo     http://%%b:4000

@@ -1,5 +1,6 @@
 import { getCoreDatabase } from '../../database/connection.js';
 import { nowIso } from '../../core/utils.js';
+import { hashSessionToken } from '../../core/session-token.js';
 
 function mapFirm(row) {
   if (!row) return null;
@@ -65,8 +66,8 @@ export class FirmRepository {
 
   /** Point a session at a firm and financial year (null clears the choice). */
   selectForSession(token, firmId, financialYear) {
-    getCoreDatabase().prepare('UPDATE sessions SET firm_id = ?, financial_year = ? WHERE token = ?')
-      .run(firmId || null, financialYear || null, token);
+    getCoreDatabase().prepare('UPDATE sessions SET firm_id = ?, financial_year = ? WHERE token IN (?, ?)')
+      .run(firmId || null, financialYear || null, hashSessionToken(token), String(token || ''));
   }
 
   /** Sign out every session sitting in a firm (when it is switched off). */

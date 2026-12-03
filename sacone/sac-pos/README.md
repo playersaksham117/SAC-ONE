@@ -21,8 +21,8 @@ automatically when the connection returns.
 
 ## RBAC: roles and permissions come from the ERP
 
-Staff sign in once with their **ERP email and password**, then set a personal 4–6 digit PIN for quick, offline unlock.
-The app reads the user's ERP role permissions and hides or blocks features accordingly. Every action re-checks the
+Staff sign in with their **Login ID (or ERP email) and PIN**. An admin sets both in **ERP → Administration → Users**
+(or each person sets their own in the ERP under *Password & POS PIN*); the PIN is never set on the phone. The app reads the user's ERP role permissions and hides or blocks features accordingly. Every action re-checks the
 permission, and the server checks it again when the record syncs (`erp_user_id` attribution).
 
 | App capability | ERP permission key |
@@ -43,9 +43,11 @@ deactivated user is locked out at the next sync.
 
 Security:
 
-- PINs are salted SHA-256 hashes stored on the phone; they are never sent anywhere.
-- 5 wrong PINs require the ERP password.
-- Offline unlock is allowed for 7 days after the last online check.
+- Sign-in is checked by the server: the PIN is stored there only as a hash, and 5 wrong PINs lock that login for a while
+  (an admin can reset it in Users). Each server address is also limited to 20 sign-in tries every 5 minutes.
+- For offline unlock the phone keeps a salted hash of the PIN. 5 wrong PINs there need an online sign-in. This limit
+  lives on the phone, so a rooted or modified phone could get around it: deactivate a lost phone in the ERP straight away.
+- Offline unlock is allowed for 7 days after the last online check. A deactivated user or device is locked out at the next sync.
 - The device key is kept in the secure keystore.
 
 ## Validations (same rules as the server)
@@ -71,10 +73,11 @@ npm run dev          # API :4000 (listens on the LAN) + ERP :3000
 
 Or double-click `start-all.bat`, which also starts SAC-POS.
 
-### 2. Register the phone in the ERP
+### 2. Connect the phone to a terminal in the ERP
 
-ERP → **Operations → POS Devices & Sync → Register device**. Pick the warehouse, then copy the **server URL** and
-the **device key** (`sk_live_…`, shown once).
+ERP → **POS Devices & Sync** → pick (or add) a terminal → **Connect a device**. The ERP shows a one-time 8-character
+**pairing code** and a QR code. On the phone, choose **Connect with a pairing code** (or scan the QR), enter the
+server address and the code. The phone gets its own device key; nobody has to copy it.
 
 Use your PC's **LAN IP** in the URL, e.g. `http://192.168.1.10:4000`, not `localhost`. You can find it with
 `ipconfig` (Windows). The phone and PC must be on the same Wi-Fi, and Windows Firewall must allow Node on port 4000.
@@ -90,9 +93,10 @@ npx expo start       # scan the QR code with the Expo Go app (Android / iOS)
 - `npm run web` runs it in a browser.
 - `npm run android` runs it on an emulator or USB device.
 
-On the phone: **Connect** (URL + key), then **Sign in** (ERP email and password), then **Set PIN**, then **Sell**.
+On the phone: **Connect** (server address + pairing code), then **Sign in** (Login ID or email + PIN), then **Sell**.
 
-Default ERP login: `admin@sacone.local` / `Admin@123` (the password is case-sensitive). For counter staff, create a user with the Cashier role in **ERP → Administration → Users**, then sign in with that user on the phone.
+For counter staff, create a user with the Cashier role in **ERP → Administration → Users** and give them a Login ID and PIN
+there, then sign in with that Login ID and PIN on the phone.
 
 ### 4. Install as a real app (APK)
 
@@ -135,6 +139,6 @@ Screens depend on services and stores, services depend on the domain layer, and 
 | Symptom | Fix |
 |---------|-----|
 | "Can't reach the server" | Use the LAN IP rather than localhost, keep the phone on the same Wi-Fi, and allow port 4000 in the firewall |
-| `DEVICE_MISMATCH` | The key is already bound to another phone or install: ERP → device → **Rotate key** |
+| `DEVICE_MISMATCH` | The key is already bound to another phone or install: connect this phone again with a new pairing code |
 | "Not allowed to use the POS" | Give the role `pos.terminal.view` in ERP → Roles and Permissions |
 | A bill shows "Needs review" | Fix it in ERP → POS Devices & Sync → **Sync inbox** → Retry, or tap *Send again* in More |

@@ -32,31 +32,18 @@ export function createApp() {
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true }));
 
+  // Public: says only whether the server and its database are up (no environment or driver details).
   app.get('/health', async (_req, res) => {
     try {
       const dbHealth = await getDatabaseHealth();
-      res.json({
+      res.status(dbHealth.ok ? 200 : 503).json({
         status: dbHealth.ok ? 'ok' : 'degraded',
         service: 'sacone-api',
-        application: 'OK',
         database: dbHealth.ok ? 'CONNECTED' : 'ERROR',
-        environment: config.appEnv,
-        serverMode: config.serverMode,
-        databaseDriver: config.databaseDriver,
-        mongodbConfigured: dbHealth.mongodb?.configured || false,
-        mongodbConnected: dbHealth.mongodb?.connected || false,
         timestamp: new Date().toISOString(),
       });
     } catch {
-      res.status(503).json({
-        status: 'error',
-        service: 'sacone-api',
-        application: 'OK',
-        database: 'ERROR',
-        environment: config.appEnv,
-        message: 'Health check failed',
-        timestamp: new Date().toISOString(),
-      });
+      res.status(503).json({ status: 'error', service: 'sacone-api', database: 'ERROR', timestamp: new Date().toISOString() });
     }
   });
 

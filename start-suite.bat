@@ -27,10 +27,10 @@ goto menu
 
 :done
 echo.
-echo  SACONE ERP : http://localhost:3000   (admin@sacone.local / Admin@123)
-echo  Owner app  : http://localhost:3001   (CEO Dashboard + Income ^& Expense, same login)
-echo  SAC-POS    : ERP - POS Devices ^& Sync - Register device, then on the phone
-echo               enter one of these server URLs and the device key:
+echo  SACONE ERP : http://localhost:3000   (your ERP login)
+echo  Owner app  : http://localhost:3001   (CEO Dashboard + Income ^& Expense, owner key)
+echo  SAC-POS    : ERP - POS Devices ^& Sync - Connect a device, then on the phone
+echo               enter one of these server URLs and the pairing code:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /C:"IPv4"') do for /f "tokens=*" %%b in ("%%a") do echo                  http://%%b:4000
 echo  Close each app window to stop it.
 echo.

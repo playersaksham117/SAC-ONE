@@ -66,7 +66,7 @@ function PosPinForm({ onDone }) {
 }
 
 /** Any signed-in user changes their own password (current password required) or SAC-POS PIN. */
-export default function ChangePasswordDialog({ onClose }) {
+export default function ChangePasswordDialog({ onClose, forced = false, onChanged }) {
   const [tab, setTab] = useState('password');
   const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [show, setShow] = useState(false);
@@ -86,6 +86,7 @@ export default function ChangePasswordDialog({ onClose }) {
         body: JSON.stringify({ currentPassword: form.currentPassword, newPassword: form.newPassword }),
       });
       setDone('Password changed. Use the new password next time you sign in to the ERP.');
+      if (forced) { onChanged?.(); return; }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -111,9 +112,11 @@ export default function ChangePasswordDialog({ onClose }) {
   return (
     <Modal
       open
-      title="Password & SAC-POS PIN"
-      onClose={onClose}
-      footer={done || tab === 'pin'
+      title={forced ? 'Choose a new password' : 'Password & SAC-POS PIN'}
+      onClose={forced ? null : onClose}
+      footer={forced
+        ? <button type="submit" form="change-password" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Change password'}</button>
+        : done || tab === 'pin'
         ? <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
         : (
           <>
@@ -124,11 +127,14 @@ export default function ChangePasswordDialog({ onClose }) {
     >
       {done ? <Alert type="success" message={done} /> : (
         <>
-          <div className="mb-4 flex rounded-lg bg-slate-100 p-0.5 text-sm font-medium">
+          {forced && (
+            <Alert type="warning" message="You signed in with the setup password, which is printed in the SACONE guides. Choose your own password to continue." />
+          )}
+          {!forced && <div className="mb-4 flex rounded-lg bg-slate-100 p-0.5 text-sm font-medium">
             {[['password', 'ERP password'], ['pin', 'SAC-POS PIN']].map(([id, label]) => (
               <button key={id} type="button" onClick={() => setTab(id)} className={`flex-1 rounded-md px-3 py-1.5 ${tab === id ? 'bg-white shadow-sm' : 'text-slate-500'}`}>{label}</button>
             ))}
-          </div>
+          </div>}
           {tab === 'password' ? (
             <form id="change-password" onSubmit={submit} className="space-y-4">
               <Alert message={error} />

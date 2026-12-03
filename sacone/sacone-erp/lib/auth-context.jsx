@@ -83,6 +83,7 @@ export function AuthProvider({ children }) {
       financialYear: data.financialYear,
       expiresAt: data.expiresAt,
       token: data.token,
+      mustChangePassword: Boolean(data.mustChangePassword),
       // Ask for the firm and financial year after every sign-in, even with one firm.
       pickFirm: true,
     };

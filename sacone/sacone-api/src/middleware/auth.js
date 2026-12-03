@@ -2,6 +2,10 @@ import { AppError } from '../core/http.js';
 import { runWithFirm } from '../database/context.js';
 import { authService } from '../services/index.js';
 
+const PASSWORD_CHANGE_PATHS = new Set([
+  '/api/auth/me', '/api/auth/me/password', '/api/auth/logout', '/api/auth/firms', '/api/auth/select-firm', '/api/events',
+]);
+
 export function extractToken(req) {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) {
@@ -33,6 +37,10 @@ export function authenticate(required = true, { firm = 'required' } = {}) {
 
     req.token = token;
     req.actor = session;
+    // Signed in with the setup password: only the password change (and sign-out / firm picker) works.
+    if (session.mustChangePassword && !PASSWORD_CHANGE_PATHS.has(`${req.baseUrl}${req.path}`.replace(/\/$/, ''))) {
+      return next(new AppError('Change the setup password first (Password & POS PIN).', 403, 'PASSWORD_CHANGE_REQUIRED'));
+    }
     if (!session.firm) {
       if (firm === 'required') {
         return next(new AppError('Choose a firm and financial year first', 409, 'FIRM_NOT_SELECTED'));

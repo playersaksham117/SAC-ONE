@@ -10,12 +10,15 @@ Terminals are **offline-first**: they bill locally and sync when a connection is
 
 ## 1. Setup
 
-1. ERP → **Operations → POS Devices & Sync → Register device**. Pick the warehouse the terminal sells from.
-2. Copy the **server URL** and **device sync key** (`sk_live_…`, shown once).
-3. SAC-POS → first screen **Connect to SACONE** → paste both → *Connect*.
-4. Staff sign in once with their **ERP email + password** (role must include `pos.terminal.view`), then set a 4–6 digit PIN
-   for offline unlock. Permissions come from the ERP role and refresh on every sync (`GET /staff`).
-   (Legacy terminals may still use PIN users from the **POS users** tab.)
+1. ERP → **POS Devices & Sync** → add a terminal (pick the warehouse it sells from) → **Connect a device**.
+   The ERP shows a one-time 8-character pairing code and a QR code.
+2. SAC-POS → **Connect with a pairing code** (or scan the QR) → server address + code. The app calls
+   `POST /api/v1/sync/pair` `{ code, deviceId }` (no key needed) and receives its own device sync key (`sk_live_…`).
+   Older terminals can still be set up by pasting a key.
+3. Staff sign in with their **Login ID (or email) + PIN** set in ERP → Users: `POST /api/v1/sync/login`
+   `{ identifier, pin }` (role must include `pos.terminal.view`). The server keeps only a hash of the PIN and locks the
+   login after 5 wrong PINs. Sign-in and pairing are limited to 20 tries per address every 5 minutes.
+   Permissions come from the ERP role and refresh on every sync (`GET /staff`).
 
 Server env (sacone-api `.env`):
 

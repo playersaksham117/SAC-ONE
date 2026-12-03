@@ -1,6 +1,6 @@
 # SACONE
 
-Modular Business Management System — Phase 1: Core System & RBAC.
+Business management for Indian distributors and retailers: GST billing, stock, parties, banking and reports, with separate books per firm and Apr–Mar financial years.
 
 ## Structure
 
@@ -36,7 +36,7 @@ npm run dev          # API + ERP + Owner + local-domain gateway
 ```
 
 - **ERP UI:** http://erp.sacone.local (or http://localhost:3000)
-- **Owner app:** http://owner.sacone.local (or http://localhost:3001; CEO Dashboard, Income & Expense, same login)
+- **Owner app:** http://owner.sacone.local (or http://localhost:3001; CEO Dashboard, Income & Expense; opens with the owner key, see `sacone-owner/README.md`)
 - **API:** http://api.sacone.local (or http://localhost:4000)
 - **SAC-POS:** `npm run dev:pos` → scan the QR code with Expo Go (see `sac-pos/README.md`)
 
@@ -52,15 +52,32 @@ The `*.sacone.local` names need a one-time hosts entry. See **local-server/READM
 
 The cloud export is server-side only. The ERP no longer shows the Data Export / Mongo Migration screens.
 
-## Default Login
+## First sign-in
 
-| Field    | Value                |
-|----------|----------------------|
-| Email    | admin@sacone.local   |
-| Password | Admin@123            |
+`npm run db:setup` creates one admin from `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` in `sacone-api/.env`
+(set your own before the first setup; setup prints them once). Whoever signs in with that setup password must choose
+a new one before any other screen opens. Create staff logins (e.g. a cashier for SAC-POS, with a Login ID and PIN)
+in **ERP → Administration → Users**.
 
-Only the admin exists on a fresh database. Create staff logins (e.g. a cashier for SAC-POS) in **ERP → Administration → Users**.
-The demo cashier `cashier@sacone.local` / `Cashier@123` exists only when the database was set up with `SEED_DEMO_DATA=true`.
+## Security
+
+- Passwords, PINs, owner key, API keys and share links are stored only as hashes. Session tokens too: a copy of the
+  database or a backup holds no live sign-ins.
+- Sign-in is rate limited (20 tries per address every 5 minutes) and 5 wrong passwords lock that account for 15 minutes.
+  SAC-POS PINs and the owner key have their own lockouts.
+- Bills and returns are saved in one database transaction: a crash can't leave half a bill.
+- `/health` only says whether the server and database are up.
+- The API speaks plain HTTP. Keep it on the shop network (or behind Tailscale / an HTTPS proxy); don't open port 4000 to the internet.
+
+## Tests
+
+```bash
+cd sacone-api && npm test     # node --test: sign-in security, product names, invoice share links (throwaway databases)
+cd sac-pos && npm test        # SAC-POS domain tests
+```
+
+`npm run test:pos-sync` and `npm run test:pos` drive a running API on :4000. Point them at a test server, never the live one.
+GitHub runs the API tests (`.github/workflows/sacone-api.yml`) and the SAC-POS tests on every change.
 
 ## Phase 1 Features
 
@@ -180,7 +197,7 @@ The demo cashier `cashier@sacone.local` / `Cashier@123` exists only when the dat
 ## Phase 13 Features: SAC-POS mobile app
 
 - `sac-pos/`: Expo SDK 57 / React Native / TypeScript app that replaces the legacy Flutter POS, GST Billing and SpendSight apps
-- Staff sign in with their ERP login, then use a PIN for offline unlock. Screens and actions are gated by the ERP role permissions
+- Staff sign in with their Login ID (or email) and the PIN set in the ERP; the same PIN unlocks offline. Screens and actions are gated by the ERP role permissions
 - Pulls products, prices, GST, warehouse stock and customers; pushes sales, returns, due collections and new customers
 - Offline-first with an automatic, idempotent sync; tax engine parity-tested against the server
 - API additions: `GET /api/v1/sync/customers`, `GET /api/v1/sync/staff`, and `erp_user_id` attribution with a server-side permission re-check
@@ -194,7 +211,7 @@ The demo cashier `cashier@sacone.local` / `Cashier@123` exists only when the dat
 | **SACONE ERP** (web, :3000) | Office staff | Operations, parties, **Banking & Cash** (cash/bank/UPI books, bank import, party payments, accounts), commissions, reports hub, admin |
 | **SACONE Owner** (web, :3001) | Owner / CEO | **CEO Dashboard** and **Income & Expense** (transactions, approval, summary, categories) |
 
-- Owner access needs `reports.ceo_dashboard.view` and/or `finance.ledger.view`; other roles see "No owner access".
+- SACONE Owner opens only with the private owner key (`npm run owner-key` in `sacone-api`), as the group owner.
 - The API allows the Owner origin via `OWNER_APP_ORIGIN` (default `http://localhost:3001`).
 - Old links `/operations/pos` and `/business/ceo-dashboard` in the ERP now explain or redirect.
 

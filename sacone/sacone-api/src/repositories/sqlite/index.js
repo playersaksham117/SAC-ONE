@@ -1,6 +1,7 @@
 import { getCoreDatabase, getDatabase } from '../../database/connection.js';
 import { generateId, nowIso, parseJson } from '../../core/utils.js';
 import { changedFields } from '../../database/maintenance.js';
+import { hashSessionToken, SESSION_HASH_PREFIX } from '../../core/session-token.js';
 
 function mapUser(row) {
   if (!row) return null;
@@ -140,25 +141,34 @@ export class SessionRepository {
     db.prepare(`
       INSERT INTO sessions (id, user_id, token, expires_at, ip_address, user_agent, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(id, userId, token, expiresAt, ipAddress || null, userAgent || null, nowIso());
+    `).run(id, userId, hashSessionToken(token), expiresAt, ipAddress || null, userAgent || null, nowIso());
     return { id, userId, token, expiresAt };
   }
 
   findByToken(token) {
+    if (!token) return undefined;
     const db = getCoreDatabase();
-    return db.prepare(`
+    const find = (key) => db.prepare(`
       SELECT s.*, u.email, u.full_name, u.is_active, u.role_id, u.firm_id as user_firm_id,
              r.name as role_name, r.slug as role_slug
       FROM sessions s
       JOIN users u ON u.id = s.user_id
       JOIN roles r ON r.id = u.role_id
       WHERE s.token = ? AND s.expires_at > ?
-    `).get(token, nowIso());
+    `).get(key, nowIso());
+    const hashed = hashSessionToken(token);
+    const row = find(hashed);
+    if (row) return row;
+    // a sign-in from before tokens were hashed: hash it now and carry on
+    if (String(token).startsWith(SESSION_HASH_PREFIX)) return undefined;
+    const legacy = find(token);
+    if (legacy) db.prepare('UPDATE sessions SET token = ? WHERE id = ?').run(hashed, legacy.id);
+    return legacy ? { ...legacy, token: hashed } : undefined;
   }
 
   deleteByToken(token) {
     const db = getCoreDatabase();
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(hashSessionToken(token), String(token || ''));
   }
 
   deleteByUserId(userId) {
@@ -169,6 +179,15 @@ export class SessionRepository {
   purgeExpired() {
     const db = getCoreDatabase();
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso());
+  }
+
+  /** Hash any session token still stored as-is (sign-ins from before hashing). */
+  hashLegacyTokens() {
+    const db = getCoreDatabase();
+    const rows = db.prepare(`SELECT id, token FROM sessions WHERE token NOT LIKE '${SESSION_HASH_PREFIX}%'`).all();
+    const update = db.prepare('UPDATE sessions SET token = ? WHERE id = ?');
+    db.transaction(() => { for (const r of rows) update.run(hashSessionToken(r.token), r.id); })();
+    return rows.length;
   }
 }
 

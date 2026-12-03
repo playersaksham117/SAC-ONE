@@ -12,12 +12,15 @@ Double-click **`start-suite.bat`** and pick an option:
 
 | # | App | What starts | Address / login |
 |---|-----|-------------|-----------------|
-| 1 | **SACONE** | API (:4000 on the LAN) + ERP web app + Owner web app | ERP http://localhost:3000 · Owner http://localhost:3001 · `admin@sacone.local` / `Admin@123` |
-| 2 | **SAC-POS** | Expo dev server (scan the QR code with **Expo Go** on the phone) | ERP login, then a personal PIN |
+| 1 | **SACONE** | API (:4000 on the LAN) + ERP web app + Owner web app | ERP http://localhost:3000 (your ERP login) · Owner http://localhost:3001 (owner key) |
+| 2 | **SAC-POS** | Expo dev server (scan the QR code with **Expo Go** on the phone) | Pairing code from the ERP, then Login ID + PIN |
 | 3 | **Everything** | Both | |
 
 Requirements: Node 20+ and the Expo Go app on the phone, which must be on the same Wi-Fi as the PC. The launcher
 installs missing npm packages on first run and prints the PC's LAN URL to enter in SAC-POS.
+
+On a new database the first admin comes from `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` in
+`sacone/sacone-api/.env`; the ERP makes you choose a new password at the first sign-in.
 
 ## 📁 Structure
 
@@ -43,15 +46,16 @@ BillEase Suite/
                                           ◄──  sacone-owner  /api/*  (same login; CEO + finance permissions)
 ```
 
-## Removed
+## Retired
 
-These legacy apps were replaced by SAC-POS and SACONE and are no longer part of the suite:
+SAC-POS and SACONE replaced these older apps. Nothing in the suite uses them, but their code is still in the repo
+until someone deletes it (back up `desktop-apps/gst_billing`'s own database first if you still need its data):
 
-- `sacone/billease pos/` (Flutter POS)
-- `desktop-apps/` (GST Billing / Accounts+)
-- `mobile-apps/` (SpendSight)
+- `desktop-apps/` (GST Billing / Accounts+, Flutter)
+- `mobile-apps/` (SpendSight, Flutter)
 - `database/migrations/` (pre-SACONE SQL)
-- `docs/app-handbook/` (outdated)
+
+The Flutter POS (`sacone/billease pos/`) and the old app handbook (`docs/app-handbook/`) have been deleted.
 
 ## Run individually
 
@@ -60,6 +64,7 @@ These legacy apps were replaced by SAC-POS and SACONE and are no longer part of 
 npm run install:all && npm run db:setup && npm run dev   # SACONE API + ERP
 npm run dev:owner                                        # Owner app only
 npm run dev:pos                                          # SAC-POS (Expo)
+cd sacone/sacone-api && npm test                         # API tests (throwaway databases)
 ```
 
 ## License

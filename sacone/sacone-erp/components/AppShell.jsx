@@ -109,7 +109,7 @@ function Sidebar({ sections, pathname, isHome, session, logout, onNavigate }) {
  */
 export default function AppShell({ children }) {
   const pathname = usePathname();
-  const { session, logout, checkPermission } = useAuth();
+  const { session, logout, checkPermission, refreshSession } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const sidebarSections = getSidebarNavigation(checkPermission);
@@ -134,6 +134,8 @@ export default function AppShell({ children }) {
 
   return (
     <div className="flex min-h-screen bg-slate-100">
+      {/* Signed in with the setup password: nothing else opens until it is changed. */}
+      {session?.mustChangePassword && <ChangePasswordDialog forced onChanged={() => refreshSession().then(() => window.location.reload())} />}
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-slate-900 text-white lg:flex">
         <Sidebar {...sidebarProps} />

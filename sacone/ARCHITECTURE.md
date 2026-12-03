@@ -1,6 +1,6 @@
 # SACONE / BillEase Suite — Architecture & Code Audit
 
-_Last reviewed: 28 Sep 2026_
+_Last reviewed: 3 Dec 2026_
 
 ## 1. System at a glance
 
@@ -11,12 +11,12 @@ _Last reviewed: 28 Sep 2026_
 | `sacone-owner` | Next.js 14 · Tailwind · Recharts | Owner app: CEO Dashboard + Income & Expense | Any browser (`:3001`) |
 | `sac-pos` | Expo SDK 57 · React Native 0.86 · TypeScript · zustand + AsyncStorage | Offline-first mobile POS (the only POS) | Android · iOS · web |
 
-The legacy Flutter POS (`billease pos/`), GST Billing (`desktop-apps/`) and SpendSight (`mobile-apps/`) were retired in favour of SAC-POS.
+The legacy Flutter POS (`billease pos/`, deleted), GST Billing (`desktop-apps/`) and SpendSight (`mobile-apps/`) were retired in favour of SAC-POS; see §6.
 
 ```
 ┌────────────────────────────┐       /api/v1/sync (device key)        ┌──────────────────────────────┐
 │ SAC-POS (Expo)             │ ─ push sales/returns/payments/cust ──▶ │ sacone-api                   │
-│  offline store, ERP login  │ ◀─ pull products/stock/customers ───── │  routes → services → repos   │
+│  offline store, Login ID   │ ◀─ pull products/stock/customers ───── │  routes → services → repos   │
 │  + PIN, RBAC from ERP role │ ◀─ staff status (role, permissions) ── │  inventory movement engine   │
 └────────────────────────────┘                                        │  pos_sync_inbox (idempotent) │
                                                                       └──────────────▲───────────────┘
@@ -40,12 +40,17 @@ The legacy Flutter POS (`billease pos/`), GST Billing (`desktop-apps/`) and Spen
 | `index.js` hand-wired 35 routers + app + listener in one file (untestable) | Medium | **Fixed** → `app.js` (factory) + `routes/registry.js` (single mount table) + thin `index.js` |
 | CORS single origin; server bound to localhost only; 100 kb JSON limit | Medium | **Fixed** → `CORS_ORIGIN` list, `HOST=0.0.0.0`, `JSON_BODY_LIMIT` |
 | `PosService.checkout` rejects offline sales for stock/credit | High for sync | **Fixed** → `offlineSync` option records + warns |
-| Two different `WarehouseRepository` classes (`sqlite/inventory.js`, `sqlite/warehouse.js`) | Medium | Open — merge into `warehouse.js` |
-| `checkout()` / `createReturn()` not wrapped in one DB transaction (partial writes possible on crash) | Medium | Sync path now wraps each record in a transaction; wrap the ERP terminal path the same way |
+| Two different `WarehouseRepository` classes (`sqlite/inventory.js`, `sqlite/warehouse.js`) | Medium | **Fixed** → the unused copy in `inventory.js` was removed |
+| `checkout()` / `createReturn()` not wrapped in one DB transaction (partial writes possible on crash) | Medium | **Fixed** → both run in one transaction on every path (ERP, quotations, sync) |
 | No request validation layer (ad-hoc checks in services) | Medium | Open — add zod schemas per route |
-| No automated test runner; `scripts/test-inventory-stock.js` fails on the current code (posts a POS-only movement type via `/movements`) | Medium | Open — move scripts to `node --test`, fix stale script |
-| No login rate limiting; default `Admin@123` seeded | High (prod) | Open — `express-rate-limit` on `/api/auth/login`, force password change |
+| No automated test runner; `scripts/test-inventory-stock.js` fails on the current code (posts a POS-only movement type via `/movements`) | Medium | **Partly fixed** → `npm test` (`node --test` in `test/` + the share-link script) runs in CI. The live-server scripts (`test-pos-*`, `test-inventory-stock`) still need moving |
+| No login rate limiting; default `Admin@123` seeded | High (prod) | **Fixed** → `core/login-guard.js`: 20 sign-ins per address / 5 min on password, owner-key and POS PIN sign-in; 5 wrong passwords lock the account 15 min; the setup password must be changed before anything else; the login page is no longer pre-filled |
+| Session tokens stored as-is in `sessions.token` | High | **Fixed** → stored as `sha256:<hash>` (`core/session-token.js`); older rows are hashed at start-up |
+| `/health` showed environment, server mode and database driver | Low | **Fixed** → up/down only |
+| Gzip with `gzipSync` blocked the server on big replies | Medium | **Fixed** → replies over 64 KB are compressed asynchronously |
+| CEO dashboard (87 queries) recomputed on every view | Medium | **Fixed** → cached per firm, year, user and filters until the next write (`core/write-cache.js`) |
 | `repositories/sqlite/ceo-dashboard.js` is 1,600 lines | Low | Open — split by widget |
+| No request validation layer; global 5 MB JSON limit | Medium | Open — zod schemas per route, smaller limit except imports and sync |
 
 ### 2.3 sacone-erp
 | Finding | Severity | Status |
@@ -59,7 +64,7 @@ The legacy Flutter POS (`billease pos/`), GST Billing (`desktop-apps/`) and Spen
 ### 2.4 POS: replaced by SAC-POS
 The Flutter POS had multi-thousand-line screen files, unsalted PINs, no ERP roles and a separate mobile wrapper.
 It was replaced by **SAC-POS**, a fresh Expo app with:
-- ERP login plus a salted-hash PIN, with 5 attempts, a 7-day offline grace period and deactivation picked up on sync
+- sign-in with a Login ID (or email) and a PIN set in the ERP and checked by the server (hashed, with lockout); offline unlock with a salted-hash PIN, 5 attempts, a 7-day grace period and deactivation picked up on sync
 - screens and actions gated by ERP permission keys (`src/domain/permissions.ts`), re-checked by the server through `erp_user_id`
 - a pure domain layer (tax, validation, payloads) unit-tested against the server's `calculateCartTotals`
 - a sync engine that pushes before it pulls, uses server-time cursors, re-maps local customers to ERP customers and retries items flagged for review
@@ -132,9 +137,10 @@ Verified end-to-end by `sacone-api/scripts/test-pos-sync.js` (27 checks: binding
 ```bash
 # API + ERP
 npm run install:all
-npm run db:setup          # applies migration 022_pos_device_sync
+npm run db:setup          # migrates the main file and every firm file
 npm run dev               # API :4000, ERP :3000 (open ERP from a phone at http://<pc-ip>:3000)
-npm run test:pos-sync
+cd sacone-api && npm test # node --test on throwaway databases (also runs in CI)
+npm run test:pos-sync     # drives a running API: point it at a test server, never the live one
 
 # SAC-POS
 cd sac-pos
@@ -150,17 +156,19 @@ These are no longer used by anything in the suite, and the launchers no longer r
 once you have backed up any data you need:
 
 ```
-BillEase Suite/sacone/billease pos/        (Flutter POS)
 BillEase Suite/desktop-apps/               (GST Billing / Accounts+, with its own gst_billing.db)
 BillEase Suite/mobile-apps/                (SpendSight)
 BillEase Suite/database/migrations/        (pre-SACONE SQL, optional)
-BillEase Suite/docs/app-handbook/          (outdated, optional)
 ```
+
+Already deleted: `sacone/billease pos/` and `docs/app-handbook/`.
 
 ## 7. Roadmap (in order)
 
 1. **SAC-POS hardware**: Bluetooth ESC/POS thermal printing and cash-drawer kick.
-2. **Security hardening**: login rate limit, httpOnly ERP session, forced change of the default password, PBKDF2 for the legacy PIN users.
-3. **API quality** — zod validation, merge duplicate `WarehouseRepository`, `node --test` suite running the existing scripts in CI.
+2. **Security hardening** (rate limit, lockout, forced password change and hashed sessions are done): move the ERP and Owner session from `localStorage` to an httpOnly cookie; HTTPS or Tailscale-only access.
+3. **API quality**: zod validation, move the live-server test scripts to `node --test`, split `ceo-dashboard.js`, pagination and server search on every list endpoint.
 4. **ERP page decomposition** — split the 35–52 KB pages into module components + a shared `useApi` hook.
 5. **SAC-POS extras**: shift open/close with cash count, offline product images, store builds through EAS.
+6. **Speed on big catalogues**: SAC-POS catalogue from one AsyncStorage blob to SQLite with indexed search; lazy-load
+   the ERP charts and add a shared fetch cache (SWR or React Query); virtualise long tables.

@@ -14,6 +14,7 @@ import { currentFirmId } from '../database/context.js';
 import { serverAddresses } from '../core/server-addresses.js';
 import { attendanceService } from '../services/attendance.js';
 import { appUpdateService } from '../services/app-updates.js';
+import { signInLimit } from '../core/login-guard.js';
 import { posPairing } from '../services/pos-pairing.js';
 
 /** Tables behind what a terminal pulls (catalogue, stock, customers, staff, settings). */
@@ -32,7 +33,7 @@ const POS_PULL_TABLES = new Set([
  * mounted before the device-key check): returns the terminal's new key for this device.
  */
 export const posPairRouter = Router();
-posPairRouter.post('/', asyncHandler(async (req, res) => {
+posPairRouter.post('/', signInLimit, asyncHandler(async (req, res) => {
   sendSuccess(res, posPairing.exchange(req.body?.code, req.body?.deviceId || req.headers['x-device-id'], req));
 }));
 
@@ -133,7 +134,7 @@ posSyncRouter.get('/min-prices', asyncHandler(async (req, res) => {
  * Staff sign-in on a paired terminal: Login ID or email + the PIN set in ERP → Users.
  * Only staff who may open this terminal's firm and use the POS terminal get a session.
  */
-posSyncRouter.post('/login', asyncHandler(async (req, res) => {
+posSyncRouter.post('/login', signInLimit, asyncHandler(async (req, res) => {
   const { userRow, pinSetAt } = posPins.verify(req.body?.identifier, req.body?.pin);
   const staff = posSyncService.staffStatus(req.device, { ids: userRow.id }).staff[0];
   if (!staff?.isActive) throw new AppError('You do not have access to this firm in SACONE. Ask the owner to add it in Users → Edit.', 403, 'FIRM_FORBIDDEN');

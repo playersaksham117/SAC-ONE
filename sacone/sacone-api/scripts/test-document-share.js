@@ -94,7 +94,7 @@ try {
   check(ok.headers.get('cache-control')?.includes('no-store'), 'response is no-store');
   check(ok.headers.get('referrer-policy') === 'no-referrer', 'response sets Referrer-Policy: no-referrer');
   const c = body.data.customer;
-  check(c.gstNumber === '27ABCDE1234F1Z5' && c.city === 'Pune', 'customer fields printed on the invoice are included');
+  check(c.gstNumber === '27ABCDE1234F1Z5' && String(c.city).toUpperCase() === 'PUNE', 'customer fields printed on the invoice are included');
   check(!('creditLimit' in c) && !('outstandingBalance' in c) && !('email' in c) && !('notes' in c), 'credit limit, balance, email and notes are not exposed');
   check(!('id' in body.data.sale) && !('customerId' in body.data.sale) && !('createdBy' in body.data.sale), 'internal ids are not exposed');
   check(db.prepare('SELECT access_count FROM document_share_links').get().access_count === 1, 'access is counted');

@@ -78,6 +78,11 @@ export function currentSeq() {
   return seq;
 }
 
+/** A write has happened but its change event has not gone out yet. */
+export function hasPendingWrites() {
+  return Boolean(pending);
+}
+
 export function lastChange() {
   return lastEvent;
 }

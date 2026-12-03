@@ -2,39 +2,6 @@ import { getDatabase } from '../../database/connection.js';
 import { generateId, nowIso } from '../../core/utils.js';
 import { MOVEMENT_TYPE_META } from '../../core/inventory-constants.js';
 
-function mapWarehouse(row) {
-  if (!row) return null;
-  return {
-    id: row.id,
-    code: row.code,
-    name: row.name,
-    address: row.address,
-    city: row.city,
-    state: row.state,
-    isDefault: Boolean(row.is_default),
-    isActive: Boolean(row.is_active),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    createdBy: row.created_by,
-  };
-}
-
-function mapLocation(row) {
-  if (!row) return null;
-  return {
-    id: row.id,
-    warehouseId: row.warehouse_id,
-    code: row.code,
-    name: row.name,
-    locationType: row.location_type,
-    isDefault: Boolean(row.is_default),
-    isActive: Boolean(row.is_active),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    createdBy: row.created_by,
-  };
-}
-
 function mapMovement(row) {
   if (!row) return null;
   const meta = MOVEMENT_TYPE_META[row.movement_type] || {};
@@ -111,83 +78,6 @@ const MOVEMENT_SELECT = `
   LEFT JOIN users cu ON cu.id = m.created_by
   LEFT JOIN users au ON au.id = m.approved_by
 `;
-
-export class WarehouseRepository {
-  findAll({ includeInactive = false } = {}) {
-    const db = getDatabase();
-    const where = includeInactive ? '' : 'WHERE is_active = 1';
-    return db.prepare(`SELECT * FROM warehouses ${where} ORDER BY is_default DESC, name ASC`).all().map(mapWarehouse);
-  }
-
-  findById(id) {
-    const db = getDatabase();
-    return mapWarehouse(db.prepare('SELECT * FROM warehouses WHERE id = ?').get(id));
-  }
-
-  findDefault() {
-    const db = getDatabase();
-    return mapWarehouse(
-      db.prepare('SELECT * FROM warehouses WHERE is_default = 1 AND is_active = 1 LIMIT 1').get()
-      || db.prepare('SELECT * FROM warehouses WHERE is_active = 1 ORDER BY created_at ASC LIMIT 1').get()
-    );
-  }
-
-  create(data) {
-    const db = getDatabase();
-    const id = generateId();
-    const now = nowIso();
-    db.prepare(`
-      INSERT INTO warehouses (id, code, name, address, city, state, is_default, is_active, created_at, updated_at, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `).run(
-      id, data.code, data.name, data.address || null, data.city || null, data.state || null,
-      data.isDefault ? 1 : 0, now, now, data.createdBy || null
-    );
-    return this.findById(id);
-  }
-}
-
-export class WarehouseLocationRepository {
-  findByWarehouse(warehouseId) {
-    const db = getDatabase();
-    return db.prepare(`
-      SELECT * FROM warehouse_locations
-      WHERE warehouse_id = ? AND is_active = 1
-      ORDER BY is_default DESC, name ASC
-    `).all(warehouseId).map(mapLocation);
-  }
-
-  findById(id) {
-    const db = getDatabase();
-    return mapLocation(db.prepare('SELECT * FROM warehouse_locations WHERE id = ?').get(id));
-  }
-
-  findDefault(warehouseId) {
-    const db = getDatabase();
-    return mapLocation(
-      db.prepare(`
-        SELECT * FROM warehouse_locations
-        WHERE warehouse_id = ? AND is_active = 1
-        ORDER BY is_default DESC, created_at ASC LIMIT 1
-      `).get(warehouseId)
-    );
-  }
-
-  create(data) {
-    const db = getDatabase();
-    const id = generateId();
-    const now = nowIso();
-    db.prepare(`
-      INSERT INTO warehouse_locations (
-        id, warehouse_id, code, name, location_type, is_default, is_active, created_at, updated_at, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `).run(
-      id, data.warehouseId, data.code, data.name, data.locationType || 'default',
-      data.isDefault ? 1 : 0, now, now, data.createdBy || null
-    );
-    return this.findById(id);
-  }
-}
 
 export class StockLevelRepository {
   findByProductWarehouse(productId, warehouseId) {

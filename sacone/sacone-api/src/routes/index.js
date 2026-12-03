@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { firmService } from '../services/firms.js';
+import { signInLimit } from '../core/login-guard.js';
 
 const signedIn = () => authenticate(true, { firm: 'optional' });
 import {
@@ -16,14 +17,14 @@ import {
 
 const router = Router();
 
-router.post('/login', asyncHandler(async (req, res) => {
+router.post('/login', signInLimit, asyncHandler(async (req, res) => {
   const { email, password, firmId, financialYear } = req.body || {};
   const result = await authService.login(email, password, req, { firmId, financialYear });
   sendSuccess(res, result);
 }));
 
 // SACONE Owner: private owner key → a group-owner session (no ERP login).
-router.post('/owner-key', asyncHandler(async (req, res) => {
+router.post('/owner-key', signInLimit, asyncHandler(async (req, res) => {
   sendSuccess(res, ownerKeyService.signIn(req.body?.key, req));
 }));
 

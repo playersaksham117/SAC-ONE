@@ -68,6 +68,7 @@ export function Alert({ type = 'error', message }) {
     error: 'border-red-200 bg-red-50 text-red-700',
     success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
     info: 'border-blue-200 bg-blue-50 text-blue-700',
+    warning: 'border-amber-200 bg-amber-50 text-amber-800',
   };
   return (
     <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${styles[type]}`}>{message}</div>
@@ -83,7 +84,7 @@ export function Modal({ open, title, children, onClose, footer, size = 'md' }) {
       <div className={`flex max-h-[92dvh] w-full ${widthClass} flex-col rounded-t-2xl bg-white shadow-xl sm:max-h-[90vh] sm:rounded-xl`}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <h3 className="min-w-0 truncate text-base font-semibold sm:text-lg">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">✕</button>
+          {onClose && <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">✕</button>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">{children}</div>
         {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">{footer}</div>}

@@ -7,6 +7,8 @@ import zlib from 'zlib';
  * event stream (res.write) and file downloads (streams) pass through untouched.
  */
 const MIN_BYTES = 1024;
+/** Bigger replies (full product lists, reports) are compressed off the main thread. */
+const ASYNC_BYTES = 64 * 1024;
 const COMPRESSIBLE = /json|text|csv|javascript|xml/i;
 
 export function compressReplies() {
@@ -22,7 +24,16 @@ export function compressReplies() {
       res.setHeader('Content-Encoding', 'gzip');
       res.append('Vary', 'Accept-Encoding');
       res.removeHeader('Content-Length');
-      return send(zlib.gzipSync(raw, { level: 6 }));
+      if (raw.length < ASYNC_BYTES) return send(zlib.gzipSync(raw, { level: 6 }));
+      zlib.gzip(raw, { level: 6 }, (err, zipped) => {
+        if (err) {
+          res.removeHeader('Content-Encoding');
+          send(body);
+        } else {
+          send(zipped);
+        }
+      });
+      return res;
     };
     next();
   };

@@ -6,8 +6,8 @@ import { Alert } from '../../components/ui';
 
 export default function LoginPage() {
   const { login } = useAuth();
-  const [email, setEmail] = useState('admin@sacone.local');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -88,7 +88,7 @@ export default function LoginPage() {
           </button>
 
           <p className="mt-4 text-center text-xs text-slate-400">
-            First login uses the admin account from database setup.
+            First time? Sign in with the admin account from setup — you will be asked to choose a new password.
           </p>
         </form>
       </div>
