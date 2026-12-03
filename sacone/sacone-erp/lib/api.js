@@ -28,23 +28,39 @@ export function getApiBase() {
   return siblingAppUrl('api', 4000, process.env.NEXT_PUBLIC_API_URL || '');
 }
 
-export function getToken() {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem('sacone_token');
+/**
+ * The session lives in an httpOnly cookie set by the API (page scripts never see the token).
+ * Every request names this app in X-Sacone-App: the API picks this app's cookie with it and
+ * refuses the cookie without it, so a cross-site form or link cannot act as the signed-in user.
+ */
+export const APP_HEADERS = { 'X-Sacone-App': 'erp' };
+
+/** fetch() to the API with this app's session cookie. */
+export function apiFetch(path, options = {}) {
+  return fetch(`${getApiBase()}${path}`, {
+    ...options,
+    credentials: 'include',
+    headers: { ...APP_HEADERS, ...(options.headers || {}) },
+  });
 }
 
-export function setToken(token) {
-  if (typeof window === 'undefined') return;
-  if (token) localStorage.setItem('sacone_token', token);
-  else localStorage.removeItem('sacone_token');
+// Older builds kept the session token here; it is no longer used or sent anywhere.
+function dropLegacyToken() {
+  try { localStorage.removeItem('sacone_token'); } catch { /* storage unavailable */ }
 }
 
+/**
+ * A non-secret copy of the signed-in session (user, firm, permissions) so screens can paint
+ * before /api/auth/me answers. It holds no token; the cookie is the real sign-in.
+ */
 export function getStoredSession() {
   if (typeof window === 'undefined') return null;
-  const raw = localStorage.getItem('sacone_session');
-  if (!raw) return null;
+  dropLegacyToken();
   try {
-    return JSON.parse(raw);
+    const raw = localStorage.getItem('sacone_session');
+    if (!raw) return null;
+    const { token: _token, ...session } = JSON.parse(raw) || {};
+    return session;
   } catch {
     return null;
   }
@@ -52,24 +68,20 @@ export function getStoredSession() {
 
 export function setStoredSession(session) {
   if (typeof window === 'undefined') return;
-  if (session) localStorage.setItem('sacone_session', JSON.stringify(session));
-  else localStorage.removeItem('sacone_session');
+  try {
+    if (session) {
+      const { token: _token, ...safe } = session;
+      localStorage.setItem('sacone_session', JSON.stringify(safe));
+    } else {
+      localStorage.removeItem('sacone_session');
+    }
+  } catch { /* storage unavailable */ }
 }
 
 export async function apiRequest(path, options = {}) {
-  const token = getToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
-
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${getApiBase()}${path}`, {
+  const response = await apiFetch(path, {
     ...options,
-    headers,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   });
 
   const payload = await response.json().catch(() => ({}));
@@ -90,11 +102,7 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function apiDownload(path, filename) {
-  const token = getToken();
-  const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const response = await fetch(`${getApiBase()}${path}`, { headers });
+  const response = await apiFetch(path);
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new Error(payload?.error?.message || 'Download failed');

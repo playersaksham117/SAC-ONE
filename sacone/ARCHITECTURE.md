@@ -58,7 +58,7 @@ The legacy Flutter POS (`billease pos/`, deleted), GST Billing (`desktop-apps/`)
 | Fixed 256 px sidebar, `p-8` padding — **unusable on phones** | High | **Fixed** → responsive `AppShell` (drawer < 1024 px, sticky header, viewport meta) |
 | No UI for POS terminals / sync | High | **Added** `/admin/pos-devices` (Devices · POS users · Sync inbox) |
 | Page files of 35–52 KB (`products`, `pos`, `warehouse`, `crm`, `finance`) | Medium | Open — split into `components/<module>/*` + hooks |
-| Session token in `localStorage` (XSS-exfiltratable) | Medium | Open — move to httpOnly cookie |
+| Session token in `localStorage` (XSS-exfiltratable) | Medium | Fixed — ERP / Owner sessions are an httpOnly `SameSite=Lax` cookie (Secure over HTTPS), honoured only with the `X-Sacone-App` header (CSRF guard); Bearer tokens remain for SAC-POS and scripts |
 | No data-fetch layer (each page re-implements loading/error state) | Low | Open — `useApi()` hook or SWR |
 
 ### 2.4 POS: replaced by SAC-POS
@@ -166,7 +166,7 @@ Already deleted: `sacone/billease pos/` and `docs/app-handbook/`.
 ## 7. Roadmap (in order)
 
 1. **SAC-POS hardware**: Bluetooth ESC/POS thermal printing and cash-drawer kick.
-2. **Security hardening** (rate limit, lockout, forced password change and hashed sessions are done): move the ERP and Owner session from `localStorage` to an httpOnly cookie; HTTPS or Tailscale-only access.
+2. **Security hardening** (rate limit, lockout, forced password change and hashed sessions are done): ERP and Owner sessions moved to an httpOnly cookie; next: HTTPS or Tailscale-only access.
 3. **API quality**: zod validation, move the live-server test scripts to `node --test`, split `ceo-dashboard.js`, pagination and server search on every list endpoint.
 4. **ERP page decomposition** — split the 35–52 KB pages into module components + a shared `useApi` hook.
 5. **SAC-POS extras**: shift open/close with cash count, offline product images, store builds through EAS.

@@ -30,7 +30,7 @@ export default function SelectFirmPage() {
         ])));
       })
       .catch((e) => setError(e.message));
-  }, [loading, session?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = async (firm) => {
     setBusy(firm.id);

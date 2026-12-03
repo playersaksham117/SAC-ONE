@@ -8,8 +8,8 @@ const HEARTBEAT_MS = 25_000;
 
 /**
  * GET /api/events — Server-Sent Events stream of data changes for the web apps.
- * Authenticated like every other route (Authorization: Bearer <session token>);
- * the web apps read it with fetch() streaming, so the token never goes in a URL.
+ * Authenticated like every other route (Bearer token, or the web apps' session cookie with
+ * X-Sacone-App); the web apps read it with fetch() streaming, so no token goes in a URL.
  *
  *   event: ready   data: { seq }
  *   event: change  data: { seq, tables: ['products', ...], at }
