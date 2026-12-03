@@ -28,8 +28,12 @@ const CONTROL_TRANSFORMER = /(?:(?:SINGLE PHASE|THREE PHASE|STEP[ -]DOWN|ISOLATI
 const ISOLATOR = /(?:SWITCH )?ISOLAT(?:OR|ER)(?: SWITCH(?: DISCONNECTOR)?)?(?![A-Z])/i;
 /** "MANUAL CHANGEOVER SWITCH C-LINE (OPEN EXECUTION) 100 A 4P". */
 const CHANGEOVER = /(?:(?:MANUAL|AUTOMATIC|ON[ -]?LOAD|OFF[ -]?LOAD) )?CHANGE[ -]?OVER SWITCH(?:ES)?(?![A-Z])/i;
+/** "CONTROL RELAY CAD32M7 TESYS D 3 NO + 2 NC" (overload relays are handled as OLR above). */
+const RELAY = /(?:(?:CONTROL|AUXILIARY|INTERFACE|SLIM|PLUG-IN|GENERAL PURPOSE|POWER|SOLID STATE|TIME DELAY|ON[ -]DELAY|OFF[ -]DELAY|STAR[ -]DELTA|TIMER|MONITORING|VOLTAGE MONITORING|PHASE FAILURE|PHASE MONITORING|PHASE PREVENTER|SINGLE PHASING PREVENTER|EARTH LEAKAGE|LATCHING|SAFETY) )*RELAY(?![A-Z])/i;
+/** "DIGITAL TIMER THEBEN TR 610 TOP2", "STAR DELTA TIMER …". */
+const TIMER = /(?:(?:DIGITAL|ANALOG(?:UE)?|ELECTRONIC|MULTI[ -]?FUNCTION|STAR[ -]DELTA|ON[ -]DELAY|OFF[ -]DELAY|CYCLIC|TWIN|PROGRAMMABLE|WEEKLY|DAILY|ASTRONOMICAL|SYNCHRONOUS|MECHANICAL|INDUSTRIAL|MANUAL|AUTOMATIC|MODULE|MODULAR) )*TIMER(?: SWITCH)?(?![A-Z])/i;
 /** Types with no short form, checked in this order. */
-const PLAIN_TYPES = [CONTACTOR, CAPACITOR, CONTROL_TRANSFORMER, CHANGEOVER, ISOLATOR];
+const PLAIN_TYPES = [CONTACTOR, CAPACITOR, CONTROL_TRANSFORMER, CHANGEOVER, ISOLATOR, RELAY, TIMER];
 
 const titleCase = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
@@ -94,7 +98,8 @@ function moveTypeToFront(name) {
     if (c.index === 0) return name;
     const before = name.slice(0, c.index);
     const after = name.slice(c.index + c[0].length).trim();
-    if (!OTHER_BEFORE.test(before) && !ACCESSORY_AFTER.test(after) && !/^(COIL|CONTACTS?|SPARES?|BANK|PANEL)(?![A-Z])/i.test(after)) {
+    if (!OTHER_BEFORE.test(before) && !ACCESSORY_AFTER.test(after) && !/^(COIL|CONTACTS?|SPARES?|BANK|PANEL)(?![A-Z])/i.test(after)
+      && !/^(?:[A-Z0-9-]+ ){0,2}(?:BASE|SOCKET)(?![A-Z])/i.test(after)) {
       return `${c[0]} ${before.trim()} ${after}`.replace(/\s{2,}/g, ' ').trim();
     }
     return name;
