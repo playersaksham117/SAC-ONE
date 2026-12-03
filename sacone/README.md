@@ -8,7 +8,7 @@ Business management for Indian distributors and retailers: GST billing, stock, p
 sacone/
 ├── sacone-api/     # Express + SQLite API (repository pattern)            → :4000 (LAN)
 ├── sacone-erp/     # Next.js ERP web app (responsive, phone → desktop)      → :3000
-├── sacone-owner/   # SACONE Owner web app: CEO Dashboard + Income & Expense → :3001
+├── sacone-owner/   # SACONE Owner web app: owner's own P&L, income & expense → :3001
 ├── sac-pos/        # SAC-POS: Expo / React Native mobile POS: the ONLY place POS billing happens
 ├── local-server/   # local-domain gateway (erp./owner./api.sacone.local) + hosts-file script
 └── start-all.bat   # starts API + ERP + Owner + gateway + SAC-POS
@@ -153,6 +153,7 @@ GitHub runs the API tests (`.github/workflows/sacone-api.yml`) and the SAC-POS t
 - Near-real-time poll (configurable `ceo.refresh_seconds`)
 - Permission `reports.ceo_dashboard.view` — Owner/Admin & Accountant; Manager only if granted
 - Docs: `sacone-api/docs/CEO_DASHBOARD.md`
+- No app shows it any more: SACONE Owner became the owner's own books. The API endpoints remain.
 
 ## Phase 9 Features
 
@@ -209,9 +210,10 @@ GitHub runs the API tests (`.github/workflows/sacone-api.yml`) and the SAC-POS t
 |-----|-----|----------|
 | **SAC-POS** (mobile) | Counter staff | All POS billing, returns, collections. The ERP web POS page was removed. |
 | **SACONE ERP** (web, :3000) | Office staff | Operations, parties, **Banking & Cash** (cash/bank/UPI books, bank import, party payments, accounts), commissions, reports hub, admin |
-| **SACONE Owner** (web, :3001) | Owner / CEO | **CEO Dashboard** and **Income & Expense** (transactions, approval, summary, categories) |
+| **SACONE Owner** (web, :3001) | Owner | The owner's own books, separate from the ERP: **Profit & Loss** (by period, category groups, income-tax slabs), **Income & Expense**, **Upload** (Excel, PDF, CSV, JSON: lists, bank statements, ready P&L) |
 
 - SACONE Owner opens only with the private owner key (`npm run owner-key` in `sacone-api`), as the group owner.
+- Its data is its own file, `sacone-api/data/owner/owner-books.db` (API `/api/owner-books`). It never reads or changes the ERP's books. See `sacone-owner/README.md`.
 - The API allows the Owner origin via `OWNER_APP_ORIGIN` (default `http://localhost:3001`).
 - Old links `/operations/pos` and `/business/ceo-dashboard` in the ERP now explain or redirect.
 

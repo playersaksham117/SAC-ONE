@@ -5,17 +5,14 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '../lib/auth-context';
 import { LoadingState } from '../components/ui';
 
-/** Entry: send the user to the first owner module their role allows. */
+/** Entry: the profit & loss is the home page. */
 export default function OwnerIndex() {
-  const { session, loading, checkPermission } = useAuth();
+  const { session, loading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (loading) return;
-    if (!session) router.replace('/login');
-    else if (checkPermission('reports.ceo_dashboard.view')) router.replace('/ceo');
-    else router.replace('/income-expense');
-  }, [loading, session, router, checkPermission]);
+    if (!loading) router.replace(session ? '/pnl' : '/login');
+  }, [loading, session, router]);
 
   return <LoadingState />;
 }

@@ -17,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { pipeline } from 'stream/promises';
+import { getOwnerBooks, ownerBooksPath } from '../owner-books/db.js';
 import { firmDatabasePath, getCoreDatabase, getFirmDatabase } from './connection.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -133,6 +134,12 @@ function books() {
       console.error(`[maintenance] cannot open firm ${f.id}: ${err.message}`);
     }
   }
+  // SACONE Owner's own books, when the owner has started using them
+  try {
+    if (fs.existsSync(ownerBooksPath())) list.push({ tag: 'owner-books', db: getOwnerBooks() });
+  } catch (err) {
+    console.error(`[maintenance] cannot open owner books: ${err.message}`);
+  }
   return list;
 }
 
@@ -151,7 +158,7 @@ export async function runMaintenance({ log = console } = {}) {
       if (!fs.existsSync(today)) entry.backup = path.basename(await backupBook(db, tag, dir));
       entry.pruned = pruneBackups(dir, tag).length;
 
-      entry.slimmed = slimOldAudits(db);
+      entry.slimmed = tag === 'owner-books' ? 0 : slimOldAudits(db); // the owner books keep no audit log
       if (entry.slimmed && db.pragma('auto_vacuum', { simple: true }) === 2) db.pragma('incremental_vacuum');
       db.pragma('optimize');
     } catch (err) {

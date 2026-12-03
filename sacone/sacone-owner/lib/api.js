@@ -91,10 +91,6 @@ export async function apiRequest(path, options = {}) {
     const error = new Error(message);
     error.status = response.status;
     error.code = payload?.error?.code;
-    // The firm was switched off or access withdrawn: choose again.
-    if (error.code === 'FIRM_NOT_SELECTED' && typeof window !== 'undefined' && window.location.pathname !== '/select-firm') {
-      window.location.assign('/select-firm');
-    }
     throw error;
   }
 
@@ -119,15 +115,18 @@ export async function apiDownload(path, filename) {
   URL.revokeObjectURL(url);
 }
 
-export function hasPermission(permissions, key) {
-  if (!permissions) return false;
-  if (permissions.includes('*')) return true;
-  return permissions.includes(key);
-}
-
-export function canAccess(permissions, keyOrKeys) {
-  if (Array.isArray(keyOrKeys)) {
-    return keyOrKeys.some((key) => hasPermission(permissions, key));
+/** Send a file's raw bytes (uploads are read on the server). */
+export async function apiUpload(path, file) {
+  const response = await apiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(payload?.error?.message || (response.status === 413 ? 'The file is too large (15 MB at most)' : 'Upload failed'));
+    error.status = response.status;
+    throw error;
   }
-  return hasPermission(permissions, keyOrKeys);
+  return payload.data;
 }

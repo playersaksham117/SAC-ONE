@@ -8,7 +8,7 @@ _Last reviewed: 3 Dec 2026_
 |-----|-------|------|---------|
 | `sacone-api` | Node 20+ · Express 4 · better-sqlite3 (Mongo-ready repos) | System of record: products, stock engine, POS, parties, finance, approvals | Server / shop PC (`:4000`) |
 | `sacone-erp` | Next.js 14 (App Router) · Tailwind · Recharts | Back-office web app | Any browser — desktop, tablet, phone |
-| `sacone-owner` | Next.js 14 · Tailwind · Recharts | Owner app: CEO Dashboard + Income & Expense | Any browser (`:3001`) |
+| `sacone-owner` | Next.js 14 · Tailwind · Recharts | Owner app: the owner's own P&L, income & expense and uploads (own database file) | Any browser (`:3001`) |
 | `sac-pos` | Expo SDK 57 · React Native 0.86 · TypeScript · zustand + AsyncStorage | Offline-first mobile POS (the only POS) | Android · iOS · web |
 
 The legacy Flutter POS (`billease pos/`, deleted), GST Billing (`desktop-apps/`) and SpendSight (`mobile-apps/`) were retired in favour of SAC-POS; see §6.
@@ -22,7 +22,7 @@ The legacy Flutter POS (`billease pos/`, deleted), GST Billing (`desktop-apps/`)
                                                                       └──────────────▲───────────────┘
                                     /api/* (session token + RBAC)                    │
                                    ┌─────────────────────────────────────────────────┘
-                                   │ sacone-erp (Next.js :3000)  ·  sacone-owner (Next.js :3001, CEO + Income & Expense)
+                                   │ sacone-erp (Next.js :3000)  ·  sacone-owner (Next.js :3001, owner books)
 ```
 
 ## 2. What was wrong (audit findings)

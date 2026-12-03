@@ -3,7 +3,7 @@
 Business software for Indian distributors and retailers. Three apps, one API:
 
 - **SACONE ERP** (web): back-office operations
-- **SACONE Owner** (web): CEO Dashboard and Income & Expense, kept apart from day-to-day staff
+- **SACONE Owner** (web): the owner's own profit & loss and income & expense books, separate from the ERP
 - **SAC-POS** (mobile): all POS billing, synced with the ERP
 
 ## ▶ Start
@@ -30,7 +30,7 @@ BillEase Suite/
 └── sacone/                  # ★ the platform: see sacone/README.md and sacone/ARCHITECTURE.md
     ├── sacone-api/          #   Express + SQLite API (:4000), POS device sync /api/v1/sync
     ├── sacone-erp/          #   Next.js ERP web app (:3000), responsive from phone to desktop
-    ├── sacone-owner/        #   SACONE Owner web app (:3001): CEO Dashboard + Income & Expense
+    ├── sacone-owner/        #   SACONE Owner web app (:3001): owner's own P&L, income & expense
     ├── sac-pos/             #   SAC-POS: Expo / React Native mobile POS (Android · iOS · web)
     └── start-all.bat        #   starts API + ERP + SAC-POS
 ```
@@ -43,7 +43,7 @@ BillEase Suite/
     │  push: sales · returns · due collections · new customers   (idempotent)
     ▼
  sacone-api  /api/v1/sync  (device key)   ◄──  sacone-erp    /api/*  (user session, RBAC)
-                                          ◄──  sacone-owner  /api/*  (same login; CEO + finance permissions)
+                                          ◄──  sacone-owner  /api/owner-books  (owner key; its own database file)
 ```
 
 ## Retired

@@ -1,0 +1,379 @@
+import { AppError } from '../core/http.js';
+import { generateId, nowIso } from '../core/utils.js';
+import { getOwnerBooks } from './db.js';
+import { parseDate } from './parse.js';
+
+const KINDS = new Set(['income', 'expense']);
+const SOURCES = new Set(['manual', 'json', 'csv', 'excel', 'pdf']);
+const UNCATEGORISED = 'Uncategorised';
+
+const round2 = (n) => Math.round(n * 100) / 100;
+const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const fingerprintOf = ({ date, kind, amount, note }) => `${date}|${kind}|${Number(amount).toFixed(2)}|${cleanText(note, 500).toLowerCase()}`;
+
+function checkEntry(input, { partial = false } = {}) {
+  const out = {};
+  if (!partial || input.date !== undefined) {
+    out.date = parseDate(input.date);
+    if (!out.date) throw new AppError('Enter a valid date', 400, 'BAD_DATE');
+  }
+  if (!partial || input.kind !== undefined) {
+    out.kind = String(input.kind || '').toLowerCase();
+    if (!KINDS.has(out.kind)) throw new AppError('Choose income or expense', 400, 'BAD_KIND');
+  }
+  if (!partial || input.amount !== undefined) {
+    out.amount = round2(Number(input.amount));
+    if (!Number.isFinite(out.amount) || out.amount <= 0 || out.amount > 1e12) throw new AppError('Amount must be more than 0', 400, 'BAD_AMOUNT');
+  }
+  if (input.note !== undefined) out.note = cleanText(input.note, 500) || null;
+  return out;
+}
+
+const mapEntry = (r) => r && ({
+  id: r.id, date: r.entry_date, kind: r.kind, amount: r.amount, note: r.note || '', source: r.source,
+  importId: r.import_id, categoryId: r.category_id, category: r.category_name || UNCATEGORISED, group: r.group_name || null,
+  createdAt: r.created_at, updatedAt: r.updated_at,
+});
+const mapCategory = (r) => ({ id: r.id, kind: r.kind, name: r.name, group: r.group_name || null, entries: r.entries ?? 0, total: r.total ?? 0 });
+
+const ENTRY_SELECT = `SELECT e.*, c.name AS category_name, c.group_name FROM ob_entries e LEFT JOIN ob_categories c ON c.id = e.category_id`;
+
+/** Default tax slab sets (estimates: no surcharge, deductions or presumptive schemes). Rates in %. */
+export const DEFAULT_TAX_SETS = [
+  {
+    id: 'new-regime', name: 'New regime (individual, FY 2025-26 on)', cessPercent: 4,
+    slabs: [{ upTo: 400000, rate: 0 }, { upTo: 800000, rate: 5 }, { upTo: 1200000, rate: 10 }, { upTo: 1600000, rate: 15 }, { upTo: 2000000, rate: 20 }, { upTo: 2400000, rate: 25 }, { upTo: null, rate: 30 }],
+    rebateUpTo: 1200000, marginalRelief: true,
+  },
+  {
+    id: 'old-regime', name: 'Old regime (individual below 60)', cessPercent: 4,
+    slabs: [{ upTo: 250000, rate: 0 }, { upTo: 500000, rate: 5 }, { upTo: 1000000, rate: 20 }, { upTo: null, rate: 30 }],
+    rebateUpTo: 500000, marginalRelief: false,
+  },
+  {
+    id: 'firm', name: 'Partnership firm / LLP (flat 30%)', cessPercent: 4,
+    slabs: [{ upTo: null, rate: 30 }], rebateUpTo: 0, marginalRelief: false,
+  },
+];
+
+function checkTaxSets(sets) {
+  if (!Array.isArray(sets) || !sets.length || sets.length > 20) throw new AppError('Keep between 1 and 20 slab sets', 400);
+  return sets.map((s, i) => {
+    const name = cleanText(s.name, 80);
+    if (!name) throw new AppError(`Slab set ${i + 1} needs a name`, 400);
+    const slabs = (Array.isArray(s.slabs) ? s.slabs : []).map((b) => ({
+      upTo: b.upTo === null || b.upTo === '' || b.upTo === undefined ? null : Number(b.upTo),
+      rate: Number(b.rate),
+    }));
+    if (!slabs.length || slabs.length > 15) throw new AppError(`"${name}" needs 1 to 15 slabs`, 400);
+    let prev = 0;
+    slabs.forEach((b, j) => {
+      if (!(b.rate >= 0 && b.rate <= 100)) throw new AppError(`"${name}": rates are 0–100%`, 400);
+      if (j < slabs.length - 1 && !(b.upTo > prev)) throw new AppError(`"${name}": each slab must end above the one before`, 400);
+      if (b.upTo !== null) prev = b.upTo;
+    });
+    slabs[slabs.length - 1].upTo = null; // the last slab is open-ended
+    const cessPercent = Number(s.cessPercent ?? 0);
+    const rebateUpTo = Number(s.rebateUpTo || 0);
+    if (!(cessPercent >= 0 && cessPercent <= 20)) throw new AppError(`"${name}": cess is 0–20%`, 400);
+    return { id: cleanText(s.id, 40) || generateId(), name, slabs, cessPercent, rebateUpTo: rebateUpTo > 0 ? rebateUpTo : 0, marginalRelief: Boolean(s.marginalRelief) };
+  });
+}
+
+/** Tax on a profit with one slab set: slab tax, rebate (with marginal relief) and cess. */
+export function taxOn(profit, set) {
+  const income = Math.max(0, Number(profit) || 0);
+  let tax = 0;
+  let from = 0;
+  const lines = [];
+  for (const b of set.slabs) {
+    const top = b.upTo == null ? Infinity : b.upTo;
+    const part = Math.max(0, Math.min(income, top) - from);
+    if (part > 0) {
+      const t = (part * b.rate) / 100;
+      lines.push({ from, upTo: b.upTo, rate: b.rate, taxable: round2(part), tax: round2(t) });
+      tax += t;
+    }
+    if (income <= top) break;
+    from = top;
+  }
+  let rebate = 0;
+  if (set.rebateUpTo && income <= set.rebateUpTo) rebate = tax;
+  else if (set.rebateUpTo && set.marginalRelief && income > set.rebateUpTo && tax > income - set.rebateUpTo) rebate = tax - (income - set.rebateUpTo);
+  const afterRebate = Math.max(0, tax - rebate);
+  const cess = (afterRebate * (set.cessPercent || 0)) / 100;
+  return { income: round2(income), slabTax: round2(tax), rebate: round2(rebate), cess: round2(cess), total: round2(afterRebate + cess), lines };
+}
+
+export class OwnerBooksService {
+  get db() { return getOwnerBooks(); }
+
+  // ── categories and their groups ──────────────────────────────────────────
+  categories() {
+    return this.db.prepare(`
+      SELECT c.*, COUNT(e.id) AS entries, COALESCE(SUM(e.amount), 0) AS total
+      FROM ob_categories c LEFT JOIN ob_entries e ON e.category_id = c.id
+      GROUP BY c.id ORDER BY c.kind, COALESCE(c.group_name, 'zzz') COLLATE NOCASE, c.name COLLATE NOCASE
+    `).all().map(mapCategory);
+  }
+
+  #category(id) {
+    const r = this.db.prepare('SELECT * FROM ob_categories WHERE id = ?').get(id);
+    if (!r) throw new AppError('Category not found', 404);
+    return r;
+  }
+
+  /** The category of this kind with this name, made when missing (imports, quick entry). */
+  ensureCategory(kind, name, group = null) {
+    const clean = cleanText(name, 80);
+    if (!clean || clean.toLowerCase() === UNCATEGORISED.toLowerCase()) return null;
+    const found = this.db.prepare('SELECT id FROM ob_categories WHERE kind = ? AND name = ? COLLATE NOCASE').get(kind, clean);
+    if (found) return found.id;
+    const id = generateId();
+    this.db.prepare('INSERT INTO ob_categories (id, kind, name, group_name, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, kind, clean, cleanText(group, 80) || null, nowIso());
+    return id;
+  }
+
+  createCategory({ kind, name, group } = {}) {
+    if (!KINDS.has(kind)) throw new AppError('Choose income or expense', 400);
+    const clean = cleanText(name, 80);
+    if (!clean) throw new AppError('Enter a category name', 400);
+    if (this.db.prepare('SELECT 1 FROM ob_categories WHERE kind = ? AND name = ? COLLATE NOCASE').get(kind, clean)) {
+      throw new AppError(`There is already a ${kind} category "${clean}"`, 409, 'DUPLICATE');
+    }
+    const id = this.ensureCategory(kind, clean, group);
+    return mapCategory(this.#category(id));
+  }
+
+  updateCategory(id, { name, group } = {}) {
+    const c = this.#category(id);
+    const nextName = name === undefined ? c.name : cleanText(name, 80);
+    if (!nextName) throw new AppError('Enter a category name', 400);
+    const clash = this.db.prepare('SELECT id FROM ob_categories WHERE kind = ? AND name = ? COLLATE NOCASE AND id != ?').get(c.kind, nextName, id);
+    if (clash) throw new AppError(`There is already a ${c.kind} category "${nextName}"`, 409, 'DUPLICATE');
+    this.db.prepare('UPDATE ob_categories SET name = ?, group_name = ? WHERE id = ?')
+      .run(nextName, group === undefined ? c.group_name : (cleanText(group, 80) || null), id);
+    return mapCategory(this.#category(id));
+  }
+
+  /** Delete a category; its entries move to another category of the same kind, or become uncategorised. */
+  deleteCategory(id, { moveTo } = {}) {
+    const c = this.#category(id);
+    if (moveTo) {
+      const target = this.#category(moveTo);
+      if (target.kind !== c.kind || target.id === c.id) throw new AppError('Move entries to another category of the same kind', 400);
+    }
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE ob_entries SET category_id = ?, updated_at = ? WHERE category_id = ?').run(moveTo || null, nowIso(), id);
+      this.db.prepare('DELETE FROM ob_categories WHERE id = ?').run(id);
+    })();
+    return { success: true };
+  }
+
+  // ── entries ──────────────────────────────────────────────────────────────
+  listEntries({ from, to, kind, categoryId, group, q, limit = 200, offset = 0, sort = 'date', dir = 'desc' } = {}) {
+    const where = [];
+    const args = [];
+    const f = parseDate(from); const t = parseDate(to);
+    if (f) { where.push('e.entry_date >= ?'); args.push(f); }
+    if (t) { where.push('e.entry_date <= ?'); args.push(t); }
+    if (KINDS.has(kind)) { where.push('e.kind = ?'); args.push(kind); }
+    if (categoryId === 'none') where.push('e.category_id IS NULL');
+    else if (categoryId) { where.push('e.category_id = ?'); args.push(categoryId); }
+    if (group === 'none') where.push('(c.group_name IS NULL OR c.group_name = \'\')');
+    else if (group) { where.push('c.group_name = ? COLLATE NOCASE'); args.push(group); }
+    if (q) { where.push('(e.note LIKE ? OR c.name LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
+    const sql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const order = { date: 'e.entry_date', amount: 'e.amount', category: 'c.name COLLATE NOCASE', kind: 'e.kind' }[sort] || 'e.entry_date';
+    const d = dir === 'asc' ? 'ASC' : 'DESC';
+    const n = Math.min(Math.max(Number(limit) || 200, 1), 2000);
+    const rows = this.db.prepare(`${ENTRY_SELECT} ${sql} ORDER BY ${order} ${d}, e.created_at ${d} LIMIT ? OFFSET ?`).all(...args, n, Math.max(Number(offset) || 0, 0));
+    const sums = this.db.prepare(`
+      SELECT COUNT(*) AS count,
+        COALESCE(SUM(CASE WHEN e.kind = 'income' THEN e.amount END), 0) AS income,
+        COALESCE(SUM(CASE WHEN e.kind = 'expense' THEN e.amount END), 0) AS expense
+      FROM ob_entries e LEFT JOIN ob_categories c ON c.id = e.category_id ${sql}`).get(...args);
+    return { entries: rows.map(mapEntry), total: sums.count, income: round2(sums.income), expense: round2(sums.expense), profit: round2(sums.income - sums.expense) };
+  }
+
+  #entry(id) {
+    const r = this.db.prepare(`${ENTRY_SELECT} WHERE e.id = ?`).get(id);
+    if (!r) throw new AppError('Entry not found', 404);
+    return r;
+  }
+
+  #categoryFor(kind, { categoryId, category }) {
+    if (categoryId) {
+      const c = this.#category(categoryId);
+      if (c.kind !== kind) throw new AppError(`"${c.name}" is a${c.kind === 'income' ? 'n income' : 'n expense'} category`, 400);
+      return c.id;
+    }
+    return category ? this.ensureCategory(kind, category) : null;
+  }
+
+  createEntry(input = {}) {
+    const e = checkEntry(input);
+    const id = generateId();
+    const now = nowIso();
+    const categoryId = this.#categoryFor(e.kind, input);
+    this.db.prepare(`INSERT INTO ob_entries (id, entry_date, kind, amount, category_id, note, source, fingerprint, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)`).run(id, e.date, e.kind, e.amount, categoryId, e.note ?? null, fingerprintOf(e), now, now);
+    return mapEntry(this.#entry(id));
+  }
+
+  updateEntry(id, input = {}) {
+    const old = this.#entry(id);
+    const e = checkEntry(input, { partial: true });
+    const next = {
+      date: e.date ?? old.entry_date, kind: e.kind ?? old.kind, amount: e.amount ?? old.amount,
+      note: e.note !== undefined ? e.note : old.note,
+    };
+    let categoryId = old.category_id;
+    if (input.categoryId !== undefined || input.category !== undefined) categoryId = input.categoryId || input.category ? this.#categoryFor(next.kind, input) : null;
+    else if (next.kind !== old.kind) categoryId = null; // an income category cannot hold an expense
+    this.db.prepare(`UPDATE ob_entries SET entry_date = ?, kind = ?, amount = ?, category_id = ?, note = ?, fingerprint = ?, updated_at = ? WHERE id = ?`)
+      .run(next.date, next.kind, next.amount, categoryId, next.note, fingerprintOf(next), nowIso(), id);
+    return mapEntry(this.#entry(id));
+  }
+
+  deleteEntries(ids = []) {
+    const list = [].concat(ids).filter(Boolean).slice(0, 5000);
+    if (!list.length) throw new AppError('Choose entries to delete', 400);
+    const del = this.db.prepare('DELETE FROM ob_entries WHERE id = ?');
+    let removed = 0;
+    this.db.transaction(() => { for (const id of list) removed += del.run(id).changes; })();
+    return { removed };
+  }
+
+  // ── imports ──────────────────────────────────────────────────────────────
+  /**
+   * Save checked rows from an upload. A row already in the books (same date, type, amount and
+   * note) is skipped, so the same statement can be uploaded twice without counting anything twice.
+   */
+  importRows({ fileName, source, rows, date } = {}) {
+    const src = SOURCES.has(source) ? source : 'manual';
+    if (!Array.isArray(rows) || !rows.length) throw new AppError('No rows to add', 400);
+    if (rows.length > 5000) throw new AppError('Add at most 5,000 rows at a time', 400);
+    const fallbackDate = parseDate(date);
+    const checked = rows.map((r, i) => {
+      try {
+        const e = checkEntry({ ...r, date: r.date || fallbackDate });
+        return { ...e, category: cleanText(r.category, 80) || null, group: cleanText(r.group, 80) || null };
+      } catch (err) {
+        throw new AppError(`Row ${i + 1}: ${err.message}`, 400, err.code);
+      }
+    });
+    const importId = generateId();
+    const now = nowIso();
+    let added = 0;
+    let skipped = 0;
+    this.db.transaction(() => {
+      this.db.prepare('INSERT INTO ob_imports (id, file_name, source, created_at) VALUES (?, ?, ?, ?)').run(importId, cleanText(fileName, 200) || null, src, now);
+      const have = new Map();
+      const countFp = this.db.prepare('SELECT COUNT(*) AS n FROM ob_entries WHERE fingerprint = ?');
+      const seen = new Map();
+      const insert = this.db.prepare(`INSERT INTO ob_entries (id, entry_date, kind, amount, category_id, note, source, import_id, fingerprint, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const e of checked) {
+        const fp = fingerprintOf(e);
+        if (!have.has(fp)) have.set(fp, countFp.get(fp).n);
+        seen.set(fp, (seen.get(fp) || 0) + 1);
+        // the n-th copy in this file is new only if the books hold fewer than n already
+        if (seen.get(fp) <= have.get(fp)) { skipped += 1; continue; }
+        const categoryId = e.category ? this.ensureCategory(e.kind, e.category, e.group) : null;
+        insert.run(generateId(), e.date, e.kind, e.amount, categoryId, e.note ?? null, src, importId, fp, now, now);
+        added += 1;
+      }
+      this.db.prepare('UPDATE ob_imports SET added = ?, skipped = ? WHERE id = ?').run(added, skipped, importId);
+    })();
+    return { importId, added, skipped };
+  }
+
+  imports() {
+    return this.db.prepare(`SELECT i.*, (SELECT COUNT(*) FROM ob_entries e WHERE e.import_id = i.id) AS still_there
+      FROM ob_imports i ORDER BY i.created_at DESC LIMIT 100`).all()
+      .map((r) => ({ id: r.id, fileName: r.file_name, source: r.source, added: r.added, skipped: r.skipped, stillThere: r.still_there, createdAt: r.created_at }));
+  }
+
+  /** Take back everything one upload added. */
+  undoImport(id) {
+    const removed = this.db.prepare('DELETE FROM ob_entries WHERE import_id = ?').run(id).changes;
+    return { removed };
+  }
+
+  // ── profit & loss ────────────────────────────────────────────────────────
+  profitAndLoss({ from, to } = {}) {
+    const f = parseDate(from); const t = parseDate(to);
+    if (!f || !t || f > t) throw new AppError('Choose a valid period', 400, 'BAD_PERIOD');
+    const rows = this.db.prepare(`
+      SELECT e.kind, e.category_id, c.name, c.group_name, SUM(e.amount) AS total, COUNT(*) AS n
+      FROM ob_entries e LEFT JOIN ob_categories c ON c.id = e.category_id
+      WHERE e.entry_date BETWEEN ? AND ? GROUP BY e.kind, e.category_id`).all(f, t);
+    const groups = new Map();
+    let income = 0; let expense = 0; let count = 0;
+    for (const r of rows) {
+      const groupName = r.group_name || (r.category_id ? r.name : UNCATEGORISED);
+      const key = `${r.kind}|${groupName.toLowerCase()}`;
+      if (!groups.has(key)) groups.set(key, { kind: r.kind, group: groupName, grouped: Boolean(r.group_name), total: 0, categories: [] });
+      const g = groups.get(key);
+      g.total += r.total;
+      g.categories.push({ id: r.category_id, name: r.name || UNCATEGORISED, total: round2(r.total), entries: r.n });
+      if (r.kind === 'income') income += r.total; else expense += r.total;
+      count += r.n;
+    }
+    const months = this.db.prepare(`
+      SELECT substr(entry_date, 1, 7) AS month,
+        COALESCE(SUM(CASE WHEN kind = 'income' THEN amount END), 0) AS income,
+        COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount END), 0) AS expense
+      FROM ob_entries WHERE entry_date BETWEEN ? AND ? GROUP BY month ORDER BY month`).all(f, t)
+      .map((m) => ({ month: m.month, income: round2(m.income), expense: round2(m.expense), profit: round2(m.income - m.expense) }));
+    const list = [...groups.values()]
+      .map((g) => ({ ...g, total: round2(g.total), categories: g.categories.sort((a, b) => b.total - a.total) }))
+      .sort((a, b) => b.total - a.total);
+    return {
+      from: f, to: t, entries: count,
+      income: round2(income), expense: round2(expense), profit: round2(income - expense),
+      incomeGroups: list.filter((g) => g.kind === 'income'),
+      expenseGroups: list.filter((g) => g.kind === 'expense'),
+      months,
+      firstDate: this.db.prepare('SELECT MIN(entry_date) AS d FROM ob_entries').get().d,
+    };
+  }
+
+  // ── tax slab sets ────────────────────────────────────────────────────────
+  taxSets() {
+    const row = this.db.prepare("SELECT value FROM ob_settings WHERE key = 'tax_sets'").get();
+    try { return row ? JSON.parse(row.value) : DEFAULT_TAX_SETS; } catch { return DEFAULT_TAX_SETS; }
+  }
+
+  saveTaxSets(sets) {
+    const clean = checkTaxSets(sets);
+    this.db.prepare("INSERT INTO ob_settings (key, value) VALUES ('tax_sets', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify(clean));
+    return clean;
+  }
+
+  resetTaxSets() {
+    this.db.prepare("DELETE FROM ob_settings WHERE key = 'tax_sets'").run();
+    return DEFAULT_TAX_SETS;
+  }
+
+  tax({ profit, setId } = {}) {
+    const set = this.taxSets().find((s) => s.id === setId) || this.taxSets()[0];
+    return { set, ...taxOn(profit, set) };
+  }
+
+  /** Everything in the owner books, for a backup the owner keeps. */
+  exportAll() {
+    return {
+      exportedAt: nowIso(),
+      categories: this.categories().map(({ entries, total, ...c }) => c),
+      entries: this.db.prepare(`${ENTRY_SELECT} ORDER BY e.entry_date, e.created_at`).all().map(mapEntry)
+        .map(({ id, date, kind, amount, category, group, note }) => ({ id, date, kind, amount, category, group, note })),
+      taxSets: this.taxSets(),
+    };
+  }
+}
+
+export const ownerBooks = new OwnerBooksService();

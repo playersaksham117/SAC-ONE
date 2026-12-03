@@ -30,7 +30,7 @@ export default function LoginPage() {
         <div className="mb-8 text-center text-white">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-2xl shadow-lg">👑</div>
           <h1 className="text-3xl font-bold tracking-tight">SACONE Owner</h1>
-          <p className="mt-2 text-sm text-slate-300">Live CEO Dashboard · Income &amp; Expense</p>
+          <p className="mt-2 text-sm text-slate-300">Your own profit &amp; loss · income &amp; expense</p>
         </div>
 
         <form onSubmit={handleSubmit} className="card">
@@ -58,7 +58,7 @@ export default function LoginPage() {
           </div>
 
           <button type="submit" className="btn-primary mt-6 w-full" disabled={loading || !key.trim()}>
-            {loading ? 'Opening…' : 'Open dashboard'}
+            {loading ? 'Opening…' : 'Open my books'}
           </button>
         </form>
       </div>

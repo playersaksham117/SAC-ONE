@@ -6,7 +6,7 @@ This PC is the server. The data lives in a local SQLite database
 | URL | App | Port behind it |
 |-----|-----|----------------|
 | http://erp.sacone.local (or http://sacone.local) | SACONE ERP | 3000 |
-| http://owner.sacone.local | SACONE Owner (CEO Dashboard, Income & Expense) | 3001 |
+| http://owner.sacone.local | SACONE Owner (owner's own P&L, income & expense) | 3001 |
 | http://pos.sacone.local | SAC-POS web (counter PC / laptop / tablet) | 3002 |
 | http://api.sacone.local | API; also the server URL for SAC-POS phones | 4000 |
 

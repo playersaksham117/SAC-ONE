@@ -2,19 +2,16 @@
 
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import {
-  apiRequest,
-  getStoredSession,
-  setStoredSession,
-  canAccess,
-} from '../lib/api';
+import { apiRequest, getStoredSession, setStoredSession } from '../lib/api';
 
 const AuthContext = createContext(null);
 
 const PUBLIC_PATHS = ['/login'];
-/** Firm + financial year picker, shown after every sign-in and from the header switcher. */
-export const FIRM_PATH = '/select-firm';
 
+/**
+ * SACONE Owner signs in with the owner key only. The owner books are the owner's own and are not
+ * tied to an ERP firm or financial year, so there is no firm to pick.
+ */
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -25,10 +22,9 @@ export function AuthProvider({ children }) {
   const refreshSession = useCallback(async () => {
     try {
       const data = await apiRequest('/api/auth/me');
-      const nextSession = { ...data };
-      setSession(nextSession);
-      setStoredSession(nextSession);
-      return nextSession;
+      setSession(data);
+      setStoredSession(data);
+      return data;
     } catch {
       setSession(null);
       setStoredSession(null);
@@ -46,38 +42,22 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (loading) return;
-
     const isPublic = PUBLIC_PATHS.includes(pathname);
-    const mustPickFirm = session && (session.pickFirm || !session.firm);
-    if (!session && !isPublic) {
-      router.replace('/login');
-    } else if (session && pathname === '/login') {
-      router.replace(mustPickFirm ? FIRM_PATH : '/');
-    } else if (mustPickFirm && !isPublic && pathname !== FIRM_PATH) {
-      router.replace(FIRM_PATH);
-    }
+    if (!session && !isPublic) router.replace('/login');
+    else if (session && pathname === '/login') router.replace('/');
   }, [loading, session, pathname, router]);
 
-  /** Sign in with the private owner key (no ERP login). */
+  /** Sign in with the private owner key. */
   const login = async (key) => {
     const data = await apiRequest('/api/auth/owner-key', {
       method: 'POST',
       body: JSON.stringify({ key }),
     });
     // The API set the session cookie; the reply carries no token.
-    const nextSession = {
-      user: data.user,
-      permissions: data.permissions,
-      company: data.company,
-      firm: data.firm,
-      financialYear: data.financialYear,
-      expiresAt: data.expiresAt,
-      // Ask for the firm and financial year after every sign-in, even with one firm.
-      pickFirm: true,
-    };
-    setSession(nextSession);
-    setStoredSession(nextSession);
-    return nextSession;
+    const next = { user: data.user, expiresAt: data.expiresAt };
+    setSession(next);
+    setStoredSession(next);
+    return next;
   };
 
   const logout = async () => {
@@ -91,22 +71,8 @@ export function AuthProvider({ children }) {
     router.replace('/login');
   };
 
-  /** Work in this firm and financial year from now on (same sign-in). */
-  const selectFirm = async (firmId, financialYear) => {
-    const data = await apiRequest('/api/auth/select-firm', {
-      method: 'POST',
-      body: JSON.stringify({ firmId, financialYear }),
-    });
-    const nextSession = { ...data };
-    setSession(nextSession);
-    setStoredSession(nextSession);
-    return nextSession;
-  };
-
-  const checkPermission = (key) => canAccess(session?.permissions, key);
-
   return (
-    <AuthContext.Provider value={{ session, loading, login, logout, refreshSession, selectFirm, checkPermission }}>
+    <AuthContext.Provider value={{ session, loading, login, logout, refreshSession }}>
       {children}
     </AuthContext.Provider>
   );
@@ -116,14 +82,4 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
-}
-
-export function RequirePermission({ permission, permissions, children, fallback = null }) {
-  const { checkPermission, loading } = useAuth();
-  if (loading) return null;
-  const allowed = Array.isArray(permissions) && permissions.length
-    ? permissions.some((key) => checkPermission(key))
-    : checkPermission(permission);
-  if (!allowed) return fallback;
-  return children;
 }

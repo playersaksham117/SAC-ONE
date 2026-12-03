@@ -9,6 +9,7 @@ import { warehouseRouter } from './warehouse.js';
 import { noteRouter } from './notes.js';
 import { posRouter, customerRouter, settingsRouter, supplierRouter, warrantyRouter } from './pos.js';
 import { ceoDashboardRouter } from './ceo-dashboard.js';
+import { ownerBooksRouter } from './owner-books.js';
 import { webstorePublicRouter, webstoreAdminRouter } from './webstore.js';
 import { exportRouter } from './export.js';
 import { migrationRouter } from './migration.js';
@@ -77,6 +78,7 @@ export const ROUTES = [
   ['/api/bank-import', bankImportRouter],
   ['/api/bank-transactions', bankTransactionRouter],
   ['/api/ceo-dashboard', ceoDashboardRouter],
+  ['/api/owner-books', ownerBooksRouter], // SACONE Owner's own books (separate database file)
 
   // Data platform
   ['/api/exports', exportRouter],
