@@ -182,7 +182,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
   const side = width === 0 || width >= SIDE_SUMMARY_MIN;
   const compact = (side ? width - SUMMARY_W : width) < FULL_TABLE_MIN && width > 0;
 
-  const results = useMemo(() => (query.trim() ? searchProducts(products, query, 8) : []), [products, query]);
+  const results = useMemo(() => (query.trim() ? searchProducts(products, query, 200) : []), [products, query]);
   const computed = useMemo(() => Object.fromEntries(totals.lines.map((l) => [lineKey(l), l])), [totals.lines]);
   const qty = lines.reduce((n, l) => n + l.quantity, 0);
 
@@ -357,6 +357,8 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             </View>
             {results.length ? (
               <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, marginTop: 4, backgroundColor: colors.surface, overflow: 'hidden' }}>
+                {/* Every match, in a list that scrolls on its own (mouse wheel, scrollbar or finger drag) */}
+                <ScrollView style={{ maxHeight: Math.max(240, Math.min(440, win.height * 0.55)) }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator testID="inv-search-results">
                 {results.map((p) => {
                   const available = p.available - (pending[p.id] || 0);
                   return (
@@ -374,6 +376,10 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
                     </Pressable>
                   );
                 })}
+                </ScrollView>
+                <Text style={{ fontSize: font.xs, color: colors.textFaint, paddingHorizontal: space.md, paddingVertical: 4, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  {results.length >= 200 ? 'First 200 matches · type more to narrow' : `${results.length} match${results.length === 1 ? '' : 'es'}${results.length > 6 ? ' · scroll for more' : ''}`}
+                </Text>
               </View>
             ) : null}
           </View>
