@@ -59,7 +59,7 @@ export default function LoginPage() {
               <div className="relative">
                 <input
                   id="password"
-                  type={showPassword ? 'text' : 'password'}
+                  type={showPassword ? 'text' : 'password'} data-keep-case
                   className="input-field pr-16"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

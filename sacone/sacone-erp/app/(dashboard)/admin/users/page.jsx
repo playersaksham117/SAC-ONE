@@ -304,7 +304,7 @@ export default function UsersPage() {
               <input
                 id="password"
                 className="input-field"
-                type={showPassword ? 'text' : 'password'}
+                type={showPassword ? 'text' : 'password'} data-keep-case
                 autoComplete="new-password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}

@@ -7,11 +7,11 @@
     -webkit-text-size-adjust: 100%;
   }
   /* All text in CAPITALS (data is saved in capitals too). Email, password and web-address
-     fields keep what is typed. */
+     fields keep what is typed, also a password shown with "Show" (data-keep-case). */
   body {
     text-transform: uppercase;
   }
-  input:not([type=email]):not([type=password]):not([type=url]), textarea, select, button {
+  input:not([type=email]):not([type=password]):not([type=url]):not([data-keep-case]), textarea, select, button {
     text-transform: uppercase;
   }
   body {

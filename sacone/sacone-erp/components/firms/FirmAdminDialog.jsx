@@ -71,7 +71,7 @@ export default function FirmAdminDialog({ firm, onClose, onCreated }) {
             <input
               id="fa-password"
               className="input-field"
-              type={show ? 'text' : 'password'}
+              type={show ? 'text' : 'password'} data-keep-case
               autoComplete="new-password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
