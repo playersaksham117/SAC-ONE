@@ -6,6 +6,7 @@ import { useAuth } from '../../lib/auth-context';
 import { useLiveRefresh } from '../../lib/live';
 import { documentHtml, saleDocument } from '../../lib/bill-document';
 import { downloadCsv, toCsv } from '../../lib/csv';
+import { SALES_ITEM_COLUMNS, firmSlug } from '../../lib/item-register';
 import PageHeader, { Alert, LoadingState } from '../ui';
 import DocumentDialog from '../documents/DocumentDialog';
 import EditInvoiceDialog from './EditInvoiceDialog';
@@ -124,6 +125,20 @@ export default function SalesInvoices() {
     }
   };
 
+  /** Item-wise: one row per invoice line with firm, customer, HSN, rate, taxes (same filters). */
+  const exportItemsCsv = async () => {
+    setExporting(true);
+    try {
+      const all = await apiRequest(`/api/pos/sales/item-lines?${queryString(applied, 5000, sort)}`);
+      const range = [applied.dateFrom, applied.dateTo].filter(Boolean).join('_to_') || today();
+      downloadCsv(`sales-items-${firmSlug(all.items)}-${range}.csv`, toCsv(all.items, SALES_ITEM_COLUMNS));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const deleteInvoice = async (s) => {
     const reason = window.prompt(`Delete invoice ${s.invoiceNumber} (${money(s.grandTotal)})?
 Its items go back to stock and any credit comes off the customer.
@@ -148,7 +163,12 @@ Reason (optional):`);
       <PageHeader
         title="Sales Invoices"
         description="Bills from SAC-POS phones and the ERP. Print 58 mm / 80 mm receipts or A5 / A4 invoices, save PDFs and export CSV."
-        actions={<button type="button" className="btn-secondary" onClick={exportCsv} disabled={exporting}>{exporting ? 'Exporting…' : '⬇ Export CSV'}</button>}
+        actions={(
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary" onClick={exportCsv} disabled={exporting} title="One row per invoice">{exporting ? 'Exporting…' : '⬇ Export CSV'}</button>
+            <button type="button" className="btn-secondary" onClick={exportItemsCsv} disabled={exporting} title="One row per item: firm, invoice, customer, product, HSN, qty, rate, discount, taxable, CGST / SGST / IGST, totals">⬇ Item-wise CSV</button>
+          </div>
+        )}
       />
       <Alert message={error} />
       <Alert type="success" message={message} />
@@ -351,6 +371,17 @@ async function loadInvoice(saleId) {
     defaultLayout: invoice.layout,
     items: sale.items,
     csvName: sale.invoiceNumber,
+    csvInfo: {
+      firmName: company?.businessName || company?.legalName || '',
+      firmGstin: company?.gstNumber || '',
+      numberLabel: 'Invoice',
+      number: sale.invoiceNumber,
+      date: new Date(sale.createdAt).toLocaleDateString('en-IN'),
+      partyLabel: 'Customer',
+      party: sale.customerIsWalkIn ? 'Walk-in' : sale.customerName,
+      partyGstin: (customer?.gstNumber || '').trim(),
+      interstate: Number(sale.igstAmount || 0) > 0,
+    },
     share: {
       number: sale.invoiceNumber,
       amount: sale.grandTotal,

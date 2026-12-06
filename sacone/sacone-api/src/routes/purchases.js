@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { purchaseService } from '../services/purchases.js';
+import { itemRegisterService } from '../services/item-register.js';
 
 export const purchaseRouter = Router();
 purchaseRouter.use(authenticate());
@@ -48,6 +49,11 @@ purchaseRouter.post('/orders/:id/bill', asyncHandler(async (req, res) => {
 
 purchaseRouter.get('/bills', asyncHandler(async (req, res) => {
   sendSuccess(res, purchaseService.listBills(req.query, req.actor));
+}));
+
+// Item-wise purchase register (one row per bill line) for the same filters, for CSV.
+purchaseRouter.get('/bills/item-lines', asyncHandler(async (req, res) => {
+  sendSuccess(res, itemRegisterService.purchases(req.query, req.actor));
 }));
 
 purchaseRouter.post('/bills', asyncHandler(async (req, res) => {

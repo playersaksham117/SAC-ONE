@@ -13,6 +13,7 @@ import { supplierBillService } from '../services/supplier-bills.js';
 import { partyStatementService } from '../services/party-statements.js';
 import { warrantyService } from '../services/warranty.js';
 import { batchService } from '../services/batches.js';
+import { itemRegisterService } from '../services/item-register.js';
 
 export const customerRouter = Router();
 customerRouter.use(authenticate());
@@ -259,6 +260,11 @@ posRouter.get('/reports/sale-profit', asyncHandler(async (req, res) => {
 
 posRouter.get('/sales', asyncHandler(async (req, res) => {
   sendSuccess(res, posService.listSales(req.query, req.actor));
+}));
+
+// Item-wise sales register (one row per bill line) for the same filters, for CSV.
+posRouter.get('/sales/item-lines', asyncHandler(async (req, res) => {
+  sendSuccess(res, itemRegisterService.sales(req.query, req.actor));
 }));
 
 const invoiceReadLimit = rateLimit({ name: 'invoice-read', windowMs: 60_000, max: 120 });

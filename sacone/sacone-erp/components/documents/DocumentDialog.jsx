@@ -37,6 +37,41 @@ export const ITEM_CSV_COLUMNS = [
   { label: 'Amount', value: (l) => l.lineTotal },
 ];
 
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/**
+ * Item CSV of one bill with the firm, the bill and the party on every row and GST split into
+ * CGST / SGST (same state) or IGST. info: { firmName, firmGstin, numberLabel, number, date,
+ * partyLabel, party, partyGstin, interstate }.
+ */
+function withBillInfo(info) {
+  const tax = (l, part) => {
+    const own = l[`${part}Amount`];
+    if (own !== undefined && own !== null && (Number(l.cgstAmount) || Number(l.sgstAmount) || Number(l.igstAmount))) return r2(own);
+    const gst = r2(l.gstAmount);
+    if (info.interstate) return part === 'igst' ? gst : 0;
+    if (part === 'igst') return 0;
+    const half = r2(gst / 2);
+    return part === 'cgst' ? half : r2(gst - half);
+  };
+  const cols = ITEM_CSV_COLUMNS.filter((c) => c.label !== 'Amount');
+  const at = cols.findIndex((c) => c.label === 'GST');
+  return [
+    { label: 'Firm', value: () => info.firmName },
+    { label: 'Firm GSTIN', value: () => info.firmGstin },
+    { label: info.numberLabel || 'Invoice', value: () => info.number },
+    { label: 'Date', value: () => info.date },
+    { label: info.partyLabel || 'Party', value: () => info.party },
+    { label: `${info.partyLabel || 'Party'} GSTIN`, value: () => info.partyGstin },
+    ...cols.slice(0, at),
+    { label: 'CGST', value: (l) => tax(l, 'cgst') },
+    { label: 'SGST', value: (l) => tax(l, 'sgst') },
+    { label: 'IGST', value: (l) => tax(l, 'igst') },
+    { label: 'Total GST', value: (l) => l.gstAmount },
+    { label: 'Amount', value: (l) => l.lineTotal },
+  ];
+}
+
 /**
  * Print (58mm / 80mm / A5 / A4), Save PDF (A5 / A4) and line-item CSV for one document.
  *   load(): Promise<{ summary: [[label, value]], html: (size, layout) => string, items: [], csvName, defaultLayout?, share? }>
@@ -62,7 +97,7 @@ export default function DocumentDialog({ title, load, onClose, documentLabel = '
 
   const itemsCsv = () => downloadCsv(
     `${doc.csvName}-items.csv`,
-    toCsv((doc.items || []).map((l, i) => ({ ...l, index: i + 1 })), ITEM_CSV_COLUMNS),
+    toCsv((doc.items || []).map((l, i) => ({ ...l, index: i + 1 })), doc.csvInfo ? withBillInfo(doc.csvInfo) : ITEM_CSV_COLUMNS),
   );
 
   return (
