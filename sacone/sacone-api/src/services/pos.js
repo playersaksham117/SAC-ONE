@@ -5,6 +5,7 @@ import { generateId, nowIso } from '../core/utils.js';
 import { MOVEMENT_TYPES } from '../core/inventory-constants.js';
 import { financialYearOf } from '../core/financial-year.js';
 import { customerPoFrom } from '../core/customer-po.js';
+import { assertCustomerPoFree, refKey } from '../core/duplicate-refs.js';
 import { getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService, isFirmAdmin } from './index.js';
@@ -677,6 +678,9 @@ export class PosService {
     }
 
     const customerPo = customerPoFrom(data);
+    // One invoice per customer PO (a bill already made on a phone is still taken in on sync,
+    // and an edit that keeps the invoice's own PO is not held up by an older duplicate).
+    if (!offlineSync && !options.samePo) assertCustomerPoFree(customerId, customerPo.number);
     const transport = transportFrom(data.transport);
     const shipTo = shipToFrom(data.shipTo);
     const itemIds = totals.items.map(() => generateId());
@@ -950,7 +954,10 @@ export class PosService {
         // Transport and Ship-to stay with the invoice unless the edit sends new ones.
         transport: data.transport !== undefined ? data.transport : old.transport,
         shipTo: data.shipTo !== undefined ? data.shipTo : old.shipTo,
-      }, actor, req, { completedAt: old.completedAt || old.createdAt });
+      }, actor, req, {
+        completedAt: old.completedAt || old.createdAt,
+        samePo: customerId === old.customerId && refKey(customerPoFrom(data, old).number) === refKey(old.customerPoNumber),
+      });
       // A new bill date (admin) moves the invoice; otherwise it keeps its original date.
       saleRepo.restoreOrigin(created.id, { createdAt: data.billDate && created.completedAt.slice(0, 10) !== String(old.completedAt || old.createdAt).slice(0, 10) ? created.completedAt : old.createdAt, createdBy: old.createdBy });
       return created;

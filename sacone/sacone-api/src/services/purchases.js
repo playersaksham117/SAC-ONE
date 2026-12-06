@@ -12,6 +12,7 @@ import { partyStatementService } from './party-statements.js';
 import { numberOldDebitNotes } from './notes.js';
 import { stateCodeOf } from '../core/gst-state.js';
 import { addDays } from './aging.js';
+import { assertSupplierInvoiceFree, refKey } from '../core/duplicate-refs.js';
 
 const purchaseRepo = repos.purchases;
 const productRepo = repos.products;
@@ -513,6 +514,7 @@ export class PurchaseService {
     if (!data.supplierId) throw new AppError('Supplier is required', 400);
     const enriched = enrichLines(data.items || []);
     if (!enriched.length) throw new AppError('At least one line item is required', 400);
+    assertSupplierInvoiceFree(data.supplierId, data.supplierInvoiceNumber);
     const unregistered = unregisteredFor(data);
     const { totals, items } = buildPurchaseTotals(enriched, data.supplierId, { unregistered });
     const doc = allocateDocNumber('purchase_bill');
@@ -604,6 +606,11 @@ export class PurchaseService {
     const paid = Number(old.amountPaid || 0);
     if (supplierId !== old.supplierId && paid > 0) {
       throw new AppError('A payment is recorded on this bill; the supplier cannot be changed.', 400, 'BILL_HAS_PAYMENTS');
+    }
+    // A changed supplier invoice no. (or supplier) must not repeat another bill's.
+    const newInvoiceNo = data.supplierInvoiceNumber !== undefined ? data.supplierInvoiceNumber : old.supplierInvoiceNumber;
+    if (supplierId !== old.supplierId || refKey(newInvoiceNo) !== refKey(old.supplierInvoiceNumber)) {
+      assertSupplierInvoiceFree(supplierId, newInvoiceNo, old.id);
     }
     const enriched = enrichLines(data.items || [], { allowInactive: old.items.map((i) => i.productId) });
     if (!enriched.length) throw new AppError('At least one line item is required', 400);
