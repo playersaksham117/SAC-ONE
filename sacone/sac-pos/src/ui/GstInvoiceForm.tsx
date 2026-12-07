@@ -63,7 +63,7 @@ const cellText = { fontSize: font.sm, color: colors.text } as const;
 const head = { fontSize: font.xs, color: colors.textMuted, fontWeight: '700' as const, textTransform: 'uppercase' as const };
 
 // column widths of the item table (the item name takes the rest)
-const W = { n: 28, hsn: 78, qty: 72, unit: 50, rate: 96, disc: 84, gst: 54, tax: 84, amt: 100, act: 64 };
+const W = { n: 28, hsn: 78, qty: 72, unit: 50, rate: 96, disc: 84, gst: 54, taxable: 96, tax: 84, amt: 100, act: 64 };
 /** Narrower than this (e.g. inside the ERP next to its menu) the summary moves under the items. */
 const SIDE_SUMMARY_MIN = 1180;
 const SUMMARY_W = 320;
@@ -132,6 +132,7 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
           ? <Cell key={`d${line.discountAmount}`} width={W.disc} label={`Discount on ${line.name}`} value={line.discountAmount} onCommit={(v) => updateLine(lineKey(line), { discountAmount: v })} testID={`inv-disc-${line.productId}`} />
           : <Text style={[cellText, { width: W.disc, textAlign: 'right' }]}>{line.discountAmount ? formatMoney(line.discountAmount) : '—'}</Text>}
         <Text style={[cellText, { width: W.gst, textAlign: 'right' }]}>{line.gstRate}%</Text>
+        {compact ? null : <Text style={[cellText, { width: W.taxable, textAlign: 'right' }]}>{formatMoney(computed?.taxableAmount ?? 0)}</Text>}
         {compact ? null : <Text style={[cellText, { width: W.tax, textAlign: 'right', color: colors.textMuted }]}>{formatMoney(computed?.gstAmount ?? 0)}</Text>}
         <Text style={[cellText, { width: W.amt, textAlign: 'right', fontWeight: '800' }]}>{formatMoney(computed?.lineTotal ?? 0)}</Text>
         <Row gap={0} style={{ width: W.act, justifyContent: 'flex-end' }}>
@@ -394,6 +395,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             <Text style={[head, { width: W.rate, textAlign: 'right' }]}>Rate ₹</Text>
             <Text style={[head, { width: W.disc, textAlign: 'right' }]}>Disc ₹</Text>
             <Text style={[head, { width: W.gst, textAlign: 'right' }]}>GST</Text>
+            {compact ? null : <Text style={[head, { width: W.taxable, textAlign: 'right' }]}>Taxable ₹</Text>}
             {compact ? null : <Text style={[head, { width: W.tax, textAlign: 'right' }]}>Tax ₹</Text>}
             <Text style={[head, { width: W.amt, textAlign: 'right' }]}>Amount ₹</Text>
             <View style={{ width: W.act }} />
