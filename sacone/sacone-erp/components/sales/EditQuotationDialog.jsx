@@ -5,6 +5,7 @@ import { apiRequest } from '../../lib/api';
 import { gstMinus } from '../../lib/gst-entry';
 import { Alert, LoadingState, Modal } from '../ui';
 import ProductPicker from '../common/ProductPicker';
+import CustomerPicker from '../common/CustomerPicker';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -133,12 +134,10 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
       {!form ? (!error && <LoadingState />) : (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-sm sm:col-span-3"><span className="label">Customer</span>
-              <select className="input-field" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
-                {!form.customerId && <option value="">Walk-in</option>}
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-              </select>
-            </label>
+            <div className="block text-sm sm:col-span-3"><span className="label">Customer</span>
+              <CustomerPicker customers={customers} value={form.customerId} onChange={(customerId) => setForm({ ...form, customerId })}
+                emptyLabel={form.customerId ? '' : 'Walk-in'} />
+            </div>
             <label className="block text-sm"><span className="label">Quotation date</span>
               <input type="date" className="input-field" value={form.quotationDate} onChange={(e) => setForm({ ...form, quotationDate: e.target.value })} />
             </label>

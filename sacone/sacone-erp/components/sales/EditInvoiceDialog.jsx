@@ -8,6 +8,7 @@ import { Alert, LoadingState, Modal } from '../ui';
 import { accountLabel, defaultAccountFor } from '../../lib/accounts';
 import ShipToPicker from './ShipToPicker';
 import ProductPicker from '../common/ProductPicker';
+import CustomerPicker from '../common/CustomerPicker';
 import { CityInput, StateSelect } from '../common/IndiaPlaceFields';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -188,11 +189,9 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
               max={istDay()} value={form.billDate} onChange={(e) => setForm({ ...form, billDate: e.target.value || form.originalDate })} />
             {form.billDate !== form.originalDate && <span className="text-xs text-amber-700">was {form.originalDate.split('-').reverse().join('/')}</span>}
           </label>
-          <label className="block text-sm"><span className="label">Customer</span>
-            <select className="input-field" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
-              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-            </select>
-          </label>
+          <div className="block text-sm"><span className="label">Customer</span>
+            <CustomerPicker customers={customers} value={form.customerId} onChange={(customerId) => setForm({ ...form, customerId })} />
+          </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">
