@@ -6,8 +6,10 @@
 #       release "sacone-staff-v<version>-b<build>" with sacone-staff.apk. The tag prefix differs from
 #       SAC-POS ("sac-pos-v"), so the SAC-POS update checker never offers this APK to shop phones.
 #
-# Needs three repository secrets: STAFF_KEYSTORE_BASE64, STAFF_KEYSTORE_PASSWORD, STAFF_KEY_ALIAS
-# (the SAC-POS key can be reused: put the same values in these secrets).
+# Signing: the three repository secrets STAFF_KEYSTORE_BASE64, STAFF_KEYSTORE_PASSWORD, STAFF_KEY_ALIAS
+# when all three are set; otherwise the SAC-POS release key (SACPOS_KEYSTORE_BASE64, SACPOS_KEYSTORE_PASSWORD,
+# SACPOS_KEY_ALIAS) is used as a whole set — never a mix of the two.
+# A push to main whose commit message contains "[staff apk]" also builds and publishes the APK.
 
 name: SACONE Staff app
 
@@ -50,7 +52,7 @@ jobs:
   release:
     name: Build APK (Gradle) & publish release
     needs: test
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    if: (github.event_name == 'workflow_dispatch' && inputs.release) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[staff apk]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     concurrency:
@@ -62,6 +64,9 @@ jobs:
       STAFF_KEYSTORE_BASE64: ${{ secrets.STAFF_KEYSTORE_BASE64 }}
       STAFF_KEYSTORE_PASSWORD: ${{ secrets.STAFF_KEYSTORE_PASSWORD }}
       STAFF_KEY_ALIAS: ${{ secrets.STAFF_KEY_ALIAS }}
+      SACPOS_KEYSTORE_BASE64: ${{ secrets.SACPOS_KEYSTORE_BASE64 }}
+      SACPOS_KEYSTORE_PASSWORD: ${{ secrets.SACPOS_KEYSTORE_PASSWORD }}
+      SACPOS_KEY_ALIAS: ${{ secrets.SACPOS_KEY_ALIAS }}
       STAFF_VERSION_CODE: ${{ github.run_number }}
     steps:
       - name: Check signing key
@@ -69,6 +74,11 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           if [ -z "$STAFF_KEYSTORE_BASE64" ] || [ -z "$STAFF_KEYSTORE_PASSWORD" ] || [ -z "$STAFF_KEY_ALIAS" ]; then
+            if [ -n "$SACPOS_KEYSTORE_BASE64" ] && [ -n "$SACPOS_KEYSTORE_PASSWORD" ] && [ -n "$SACPOS_KEY_ALIAS" ]; then
+              echo "Staff signing secrets incomplete; the SAC-POS release key will be used."
+              echo "ok=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::warning::Staff app signing secrets are not set; skipping the APK. Add STAFF_KEYSTORE_BASE64, STAFF_KEYSTORE_PASSWORD and STAFF_KEY_ALIAS (Settings → Secrets and variables → Actions)."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
@@ -102,6 +112,10 @@ jobs:
       - name: Build and sign the APK
         if: steps.key.outputs.ok == 'true'
         run: |
+          # all three STAFF_* secrets, else the whole SAC-POS set (never a mix)
+          if [ -z "$STAFF_KEYSTORE_BASE64" ] || [ -z "$STAFF_KEYSTORE_PASSWORD" ] || [ -z "$STAFF_KEY_ALIAS" ]; then
+            export STAFF_KEYSTORE_BASE64="$SACPOS_KEYSTORE_BASE64" STAFF_KEYSTORE_PASSWORD="$SACPOS_KEYSTORE_PASSWORD" STAFF_KEY_ALIAS="$SACPOS_KEY_ALIAS"
+          fi
           echo "$STAFF_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/staff-release.p12"
           export STAFF_KEYSTORE="$RUNNER_TEMP/staff-release.p12"
           cd android
