@@ -7,7 +7,7 @@ import { useAuth } from '../../../../lib/auth-context';
 import PageHeader, { Alert, LoadingState } from '../../../../components/ui';
 import { ModuleTabs, SectionCard } from '../../../../components/module-ui';
 import {
-  MonthPicker, STATUS, STATUS_ORDER, StatusChip, WEEKDAYS, hours, istMonth, monthLabel, time12, useWorkedMinutes,
+  MonthPicker, REGISTER_ORDER, STATUS, STATUS_ORDER, StatusChip, WEEKDAYS, hours, istMonth, monthLabel, time12, useWorkedMinutes, registerStatus,
 } from '../../../../components/attendance/attendance-shared';
 
 const istDay = (plus = 0) => new Date(Date.now() + 330 * 60000 + plus * 86400000).toISOString().slice(0, 10);
@@ -117,7 +117,7 @@ function Register({ canEdit }) {
       const d = await apiRequest(`/api/attendance/register?date=${date}`);
       setData(d);
       setDraft(Object.fromEntries(d.rows.map((r) => [r.userId, {
-        status: r.record?.status || '', inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
+        status: registerStatus(r.record), inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
       }])));
     } catch (err) { setError(err.message); }
   }, [date]);
@@ -125,7 +125,7 @@ function Register({ canEdit }) {
   useLiveRefresh(() => { if (!saving && !dirty) load(); }, { tables: ['attendance'] });
 
   const original = useMemo(() => Object.fromEntries((data?.rows || []).map((r) => [r.userId, JSON.stringify({
-    status: r.record?.status || '', inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
+    status: registerStatus(r.record), inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
   })])), [data]);
   const changed = Object.keys(draft).filter((id) => JSON.stringify(draft[id]) !== original[id]);
   const dirty = changed.length > 0;
@@ -143,7 +143,7 @@ function Register({ canEdit }) {
     } catch (err) { setError(err.message); } finally { setSaving(false); }
   };
 
-  const counts = STATUS_ORDER.map((s) => [s, Object.values(draft).filter((v) => v.status === s).length]);
+  const counts = REGISTER_ORDER.map((s) => [s, Object.values(draft).filter((v) => v.status === s).length]);
   const unmarked = Object.values(draft).filter((v) => !v.status).length;
 
   return (
@@ -186,12 +186,12 @@ function Register({ canEdit }) {
                     <tr key={r.userId} className={isChanged ? 'bg-amber-50/60' : ''}>
                       <td className="px-4 py-2.5">
                         <div className="font-medium text-slate-900">{r.fullName}</div>
-                        <div className="text-xs text-slate-500">{r.roleName}{r.record?.source === 'pos' ? ' · via SAC-POS' : r.record?.source === 'erp' ? ' · self check-in' : ''}{r.record?.late ? ' · late' : ''}</div>
+                        <div className="text-xs text-slate-500">{r.roleName}{{ pos: ' · via SAC-POS', erp: ' · self check-in', app: ' · Staff app', leave: ' · leave request' }[r.record?.source] || ''}{r.record?.inLocation && <> · <a className="text-brand-600" target="_blank" rel="noreferrer" title={`Check-in location (±${r.record.inLocation.accuracy ?? '?'} m)`} href={`https://www.google.com/maps?q=${r.record.inLocation.lat},${r.record.inLocation.lng}`}>📍 map</a></>}{r.record?.late ? ' · late' : ''}</div>
                       </td>
                       <td className="px-4 py-2.5">
                         {canEdit ? (
                           <div className="flex gap-1">
-                            {STATUS_ORDER.map((s) => (
+                            {REGISTER_ORDER.map((s) => (
                               <button key={s} type="button" title={STATUS[s].label} onClick={() => set(r.userId, { status: v.status === s ? '' : s })}
                                 className={`min-w-[2.25rem] rounded-lg px-2 py-1 text-xs font-semibold ${v.status === s ? STATUS[s].cell : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
                                 {STATUS[s].short}
@@ -213,7 +213,7 @@ function Register({ canEdit }) {
           </div>
         </SectionCard>
       )}
-      {canEdit && <p className="text-xs text-slate-500">P Present · H Half day · A Absent · L Leave · Hol Holiday · Off Week off. Tap a status again to clear it. Changes are highlighted until saved.</p>}
+      {canEdit && <p className="text-xs text-slate-500">P Present · H Half day · A Absent · L Leave (paid) · LWP Leave without pay · Hol Holiday · Off Week off. Leave approved in Employees & Payroll is filled in here by itself. Tap a status again to clear it. Changes are highlighted until saved.</p>}
     </div>
   );
 }

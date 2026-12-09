@@ -7,10 +7,15 @@ export const STATUS = {
   half_day: { label: 'Half day', short: 'H', tone: 'bg-amber-100 text-amber-800', cell: 'bg-amber-400 text-white' },
   absent: { label: 'Absent', short: 'A', tone: 'bg-rose-100 text-rose-700', cell: 'bg-rose-500 text-white' },
   leave: { label: 'Leave', short: 'L', tone: 'bg-sky-100 text-sky-800', cell: 'bg-sky-500 text-white' },
+  unpaid_leave: { label: 'Unpaid leave', short: 'LWP', tone: 'bg-rose-100 text-rose-700', cell: 'bg-rose-300 text-white' },
   holiday: { label: 'Holiday', short: 'Hol', tone: 'bg-violet-100 text-violet-800', cell: 'bg-violet-400 text-white' },
   week_off: { label: 'Week off', short: 'Off', tone: 'bg-slate-200 text-slate-700', cell: 'bg-slate-300 text-slate-700' },
 };
 export const STATUS_ORDER = ['present', 'half_day', 'absent', 'leave', 'holiday', 'week_off'];
+/** The daily register also offers leave without pay (stored as leave, not paid in payroll). */
+export const REGISTER_ORDER = ['present', 'half_day', 'absent', 'leave', 'unpaid_leave', 'holiday', 'week_off'];
+/** Register status of a record: 'unpaid_leave' for leave without pay. */
+export const registerStatus = (record) => (record?.status === 'leave' && record.paidLeave === false ? 'unpaid_leave' : record?.status || '');
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function StatusChip({ status }) {
