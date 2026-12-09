@@ -17,6 +17,7 @@ hrRouter.get('/employees', ok((req) => hrService.listEmployees(req.query, req.ac
 hrRouter.get('/employees/linkable-users', ok((req) => hrService.linkableUsers(req.actor)));
 hrRouter.post('/employees', ok((req) => hrService.createEmployee(req.body || {}, req.actor, req), 201));
 hrRouter.get('/employees/:id', ok((req) => hrService.getEmployee(req.params.id, req.actor)));
+hrRouter.post('/employees/:id/app-login', ok((req) => hrService.giveAppLogin(req.params.id, req.body || {}, req.actor, req)));
 hrRouter.put('/employees/:id', ok((req) => hrService.updateEmployee(req.params.id, req.body || {}, req.actor, req)));
 
 hrRouter.get('/leave-types', ok((req) => hrService.listLeaveTypes(req.actor)));

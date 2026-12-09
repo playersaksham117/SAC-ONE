@@ -165,6 +165,14 @@ export const DEFAULT_ROLES = [
     ],
   },
   {
+    // Drivers, helpers, delivery staff: the SACONE Staff app only (the ERP and SAC-POS refuse this role).
+    slug: 'staff_app',
+    name: 'Staff (App only)',
+    description: 'SACONE Staff app only: own check-in, attendance, leave, advances and payslips. Cannot open the ERP or SAC-POS.',
+    isSystem: true,
+    permissionKeys: ['attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create'],
+  },
+  {
     slug: 'viewer',
     name: 'Viewer',
     description: 'Read-only access across modules',

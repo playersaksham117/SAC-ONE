@@ -9,6 +9,15 @@ import { generateId, nowIso } from '../core/utils.js';
 
 export const GROUP_OWNER = 'owner_admin';
 export const FIRM_ADMIN = 'firm_admin';
+/** Employees who use only the SACONE Staff app (drivers, helpers): their own attendance, leave, payslips. */
+export const STAFF_APP = 'staff_app';
+/**
+ * Employees with no login at all (attendance marked for them, paid through payroll) still need a user
+ * record, since attendance and payroll are kept per user. Their login ID is a placeholder on this
+ * reserved domain with an unknown password, and sign-in refuses it outright.
+ */
+export const NO_LOGIN_DOMAIN = 'nologin.sacone.invalid';
+export const isNoLoginEmail = (email) => String(email || '').toLowerCase().endsWith(`@${NO_LOGIN_DOMAIN}`);
 const FIRM_ROLES = DEFAULT_ROLES.filter((r) => !r.groupLevel);
 
 /** system_settings key holding the defaults last applied to a built-in role (see setup). */

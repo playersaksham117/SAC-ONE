@@ -28,7 +28,7 @@ function Field({ label, children, className = '' }) {
 /* ───────────── Employees ───────────── */
 
 const EMPTY = {
-  mode: 'link', userId: '', fullName: '', email: '', password: '', roleId: '',
+  mode: 'link', userId: '', fullName: '', email: '', password: '', roleId: '', appEmail: '', appPassword: '',
   code: '', designation: '', department: '', joiningDate: '', leavingDate: '', payType: 'monthly', salary: '', overtimeRate: '',
   bankName: '', accountNumber: '', ifsc: '', upiId: '', phone: '', address: '', notes: '', isActive: true,
 };
@@ -51,7 +51,7 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
       setForm({ ...EMPTY, mode: 'link', joiningDate: istDay() });
       apiRequest('/api/hr/employees/linkable-users').then((list) => {
         setLinkable(list);
-        if (!list.length && canCreateLogin) set({ mode: 'new' });
+        if (!list.length) set({ mode: canCreateLogin ? 'new' : 'none' });
       }).catch((e) => setError(e.message));
     }
   }, [open, employee, canCreateLogin]);
@@ -66,10 +66,22 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
       bankName: form.bankName, accountNumber: form.accountNumber, ifsc: form.ifsc, upiId: form.upiId, phone: form.phone, address: form.address,
       notes: form.notes, isActive: form.isActive,
     };
+    const noLoginNow = employee && !employee.hasLogin;
+    if (noLoginNow) profile.fullName = form.fullName;
+    if (noLoginNow && (form.appEmail || form.appPassword) && !(form.appEmail && form.appPassword)) {
+      setSaving(false);
+      setError('For an app login enter both the login ID and the password, or leave both empty.');
+      return;
+    }
     try {
       let saved;
       if (employee) {
         saved = await apiRequest(`/api/hr/employees/${employee.id}`, { method: 'PUT', body: JSON.stringify(profile) });
+        if (noLoginNow && form.appEmail) {
+          saved = await apiRequest(`/api/hr/employees/${employee.id}/app-login`, { method: 'POST', body: JSON.stringify({ email: form.appEmail, password: form.appPassword }) });
+        }
+      } else if (form.mode === 'none') {
+        saved = await apiRequest('/api/hr/employees', { method: 'POST', body: JSON.stringify({ ...profile, fullName: form.fullName, noLogin: true }) });
       } else if (form.mode === 'new') {
         saved = await apiRequest('/api/hr/employees', {
           method: 'POST',
@@ -89,13 +101,19 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
         <Alert message={error} />
         {!employee && (
           <div className="space-y-3 rounded-xl bg-slate-50 p-3">
-            <div className="text-sm font-semibold text-slate-800">ERP login</div>
-            <p className="text-xs text-slate-500">The employee signs in with this login (ERP and the SACONE Staff app) and sees only their own attendance, leave, advances and payslips.</p>
+            <div className="text-sm font-semibold text-slate-800">Login</div>
+            <p className="text-xs text-slate-500">With a login the employee sees only their own attendance, leave, advances and payslips. Role <b>Staff (App only)</b> signs in to the SACONE Staff phone app only, not the ERP — for drivers, helpers and delivery staff. <b>No login</b>: you mark their attendance and pay them; they never sign in.</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => set({ mode: 'link' })} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${form.mode === 'link' ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-200'}`}>Link an existing login</button>
               {canCreateLogin && <button type="button" onClick={() => set({ mode: 'new' })} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${form.mode === 'new' ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-200'}`}>Create a new login</button>}
+              <button type="button" onClick={() => set({ mode: 'none' })} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${form.mode === 'none' ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-200'}`}>No login (driver / helper)</button>
             </div>
-            {form.mode === 'link' ? (
+            {form.mode === 'none' ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Full name"><input className={field} required value={form.fullName} onChange={(e) => set({ fullName: e.target.value.toUpperCase() })} /></Field>
+                <p className="self-end pb-2 text-xs text-slate-500">You can give them a phone-app login later from Edit.</p>
+              </div>
+            ) : form.mode === 'link' ? (
               <Field label="Login">
                 <select className={field} required value={form.userId} onChange={(e) => set({ userId: e.target.value })}>
                   <option value="">Choose…</option>
@@ -106,16 +124,28 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Full name"><input className={field} required value={form.fullName} onChange={(e) => set({ fullName: e.target.value })} /></Field>
-                <Field label="Email (login ID)"><input type="email" className={field} required value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>
+                <Field label="Login ID (email, or like ramesh@sarthi.staff)"><input type="email" className={field} required value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>
                 <Field label="Password (8+ characters)"><input type="password" className={field} required minLength={8} autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} /></Field>
                 <Field label="Role">
                   <select className={field} required value={form.roleId} onChange={(e) => set({ roleId: e.target.value })}>
                     <option value="">Choose…</option>
                     {boot.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
+                  <span className="mt-1 block text-xs text-slate-500">Drivers / helpers: choose Staff (App only).</span>
                 </Field>
               </div>
             )}
+          </div>
+        )}
+        {employee && !employee.hasLogin && (
+          <div className="space-y-3 rounded-xl bg-slate-50 p-3">
+            <div className="text-sm font-semibold text-slate-800">No login</div>
+            <Field label="Full name"><input className={field} required value={form.fullName} onChange={(e) => set({ fullName: e.target.value.toUpperCase() })} /></Field>
+            <p className="text-xs text-slate-500">To let them use the SACONE Staff phone app, enter a login ID and password (role Staff (App only); they cannot open the ERP). Leave empty to keep no login.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Login ID (like ramesh@sarthi.staff)"><input type="email" className={field} autoComplete="off" value={form.appEmail} onChange={(e) => set({ appEmail: e.target.value })} /></Field>
+              <Field label="Password (8+ characters)"><input type="password" className={field} minLength={8} autoComplete="new-password" value={form.appPassword} onChange={(e) => set({ appPassword: e.target.value })} /></Field>
+            </div>
           </div>
         )}
         <div className="grid gap-3 sm:grid-cols-3">
@@ -186,7 +216,7 @@ function Employees({ boot }) {
       <Alert message={error} />
       <Alert type="success" message={message} />
       {!rows ? <LoadingState /> : !list.length ? (
-        <EmptyPanel title="No employees yet" description="Add an employee for each staff member who gets paid. Each one is linked to an ERP login so they can check in and see their payslips." />
+        <EmptyPanel title="No employees yet" description="Add an employee for each staff member who gets paid: with an ERP login, a phone-app-only login (drivers, helpers), or no login at all." />
       ) : (
         <SectionCard noPadding>
           <div className="overflow-x-auto">
@@ -202,7 +232,9 @@ function Employees({ boot }) {
                     <td className="px-4 py-2.5">{fmtDate(e.joiningDate)}{e.leavingDate && <div className="text-xs text-rose-600">Left {fmtDate(e.leavingDate)}</div>}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{money(e.salary)}<div className="text-xs text-slate-500">{e.payType === 'monthly' ? 'per month' : 'per day'}{e.overtimeRate ? ` · OT ${money(e.overtimeRate)}/h` : ''}</div></td>
                     <td className={`px-4 py-2.5 text-right tabular-nums ${e.advanceBalance ? 'font-semibold text-amber-700' : 'text-slate-400'}`}>{e.advanceBalance ? money(e.advanceBalance) : '—'}</td>
-                    <td className="px-4 py-2.5 text-xs"><div>{e.email}</div><div className="text-slate-500">{e.roleName}{e.loginActive ? '' : ' · login off'}</div></td>
+                    <td className="px-4 py-2.5 text-xs">{e.hasLogin
+                      ? <><div>{e.email}</div><div className="text-slate-500">{e.roleName}{e.loginActive ? '' : ' · login off'}</div></>
+                      : <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600">No login</span>}</td>
                     <td className="px-4 py-2.5 text-right">{checkPermission('hr.employees.edit') && <button type="button" className="text-sm font-medium text-brand-600" onClick={() => setEditing(e)}>Edit</button>}</td>
                   </tr>
                 ))}

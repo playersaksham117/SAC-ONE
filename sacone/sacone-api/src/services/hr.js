@@ -3,7 +3,11 @@ import { generateId, nowIso } from '../core/utils.js';
 import { daysOfMonth, isDate, isMonth, istDate, weekdayOf } from '../core/ist.js';
 import { currentFirmId } from '../database/context.js';
 import { getCoreDatabase, getDatabase } from '../database/connection.js';
-import { FIRM_ADMIN, GROUP_OWNER } from '../database/firm-identity.js';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import {
+  ensureFirmRoles, FIRM_ADMIN, GROUP_OWNER, isNoLoginEmail, NO_LOGIN_DOMAIN, STAFF_APP,
+} from '../database/firm-identity.js';
 import { repos } from '../repositories/index.js';
 import { attendanceService } from './attendance.js';
 import { authService, isFirmAdmin, userService } from './index.js';
@@ -61,9 +65,10 @@ function mapEmployee(r, user) {
     userId: r.user_id,
     code: r.code,
     fullName: user?.fullName || null,
-    email: user?.email || null,
-    roleName: user?.roleName || null,
-    loginActive: user ? Boolean(user.isActive) : false,
+    hasLogin: Boolean(user) && !isNoLoginEmail(user.email),
+    email: user && !isNoLoginEmail(user.email) ? user.email : null,
+    roleName: user && !isNoLoginEmail(user.email) ? user.roleName : null,
+    loginActive: user ? Boolean(user.isActive) && !isNoLoginEmail(user.email) : false,
     designation: r.designation,
     department: r.department,
     joiningDate: r.joining_date,
@@ -302,7 +307,7 @@ export class HrService {
   linkableUsers(actor) {
     need(actor, 'hr.employees.create');
     const linked = new Set(db().prepare('SELECT user_id FROM employees').all().map((r) => r.user_id));
-    return [...this.#userMap().values()].filter((u) => !linked.has(u.id))
+    return [...this.#userMap().values()].filter((u) => !linked.has(u.id) && !isNoLoginEmail(u.email))
       .map((u) => ({ id: u.id, fullName: u.fullName, email: u.email, phone: u.phone, roleName: u.roleName, isActive: u.isActive }));
   }
 
@@ -364,8 +369,13 @@ export class HrService {
   createEmployee(data, actor, req) {
     need(actor, 'hr.employees.create');
     const firmId = this.#firmId();
+    // Check the profile before any login is created, so a rejected form leaves no stray login behind.
+    const p = this.#profile({ code: data.code || this.#nextCode(), payType: 'monthly', ...data });
+    if (db().prepare('SELECT 1 FROM employees WHERE code = ?').get(p.code)) throw new AppError(`Employee code ${p.code} is already used`, 409);
     let userId = data.userId;
-    if (!userId && data.login) {
+    if (!userId && data.noLogin) {
+      userId = this.#createNoLoginUser(data, firmId, actor);
+    } else if (!userId && data.login) {
       const login = data.login;
       const user = userService.create({
         email: login.email, password: login.password, roleId: login.roleId,
@@ -378,8 +388,7 @@ export class HrService {
     if (!user || user.firmId !== firmId) throw new AppError('That login is not a user of this firm', 400);
     if (db().prepare('SELECT 1 FROM employees WHERE user_id = ?').get(userId)) throw new AppError('This login already has an employee profile', 409);
 
-    const p = this.#profile({ code: data.code || this.#nextCode(), payType: 'monthly', ...data, phone: data.phone ?? user.phone });
-    if (db().prepare('SELECT 1 FROM employees WHERE code = ?').get(p.code)) throw new AppError(`Employee code ${p.code} is already used`, 409);
+    if (p.phone === undefined && user.phone) p.phone = user.phone;
     const id = generateId();
     const now = nowIso();
     db().prepare(`INSERT INTO employees (id, user_id, code, designation, department, joining_date, leaving_date, pay_type, salary, overtime_rate,
@@ -393,9 +402,65 @@ export class HrService {
     return created;
   }
 
+  /** The Staff (App only) role of this firm (built in; created here if the firm predates it). */
+  #staffAppRole(firmId, actor) {
+    const core = getCoreDatabase();
+    ensureFirmRoles(core, firmId, actor.user.id);
+    const role = core.prepare('SELECT id FROM roles WHERE firm_id = ? AND slug = ? AND is_active = 1').get(firmId, STAFF_APP);
+    if (!role) throw new AppError('The "Staff (App only)" role is switched off for this firm', 400);
+    return role;
+  }
+
+  /** A user record for an employee who never signs in: placeholder login ID, unknown password. */
+  #createNoLoginUser(data, firmId, actor) {
+    const fullName = text(data.fullName, 120);
+    if (!fullName) throw new AppError('Full name is required', 400);
+    const role = this.#staffAppRole(firmId, actor);
+    const user = repos.users.create({
+      email: `${crypto.randomUUID()}@${NO_LOGIN_DOMAIN}`,
+      passwordHash: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10),
+      fullName: fullName.toUpperCase(),
+      phone: data.phone || null,
+      roleId: role.id,
+      firmId,
+      createdBy: actor.user.id,
+    });
+    return user.id;
+  }
+
+  /**
+   * Give an employee who had no login a SACONE Staff app login (role Staff (App only)):
+   * a login ID (email) and password. Anyone who may add employees may do this, since the role
+   * reaches nothing but the employee's own records.
+   */
+  giveAppLogin(id, data, actor, req) {
+    need(actor, 'hr.employees.create');
+    const firmId = this.#firmId();
+    const row = this.#employeeRow(id);
+    const user = repos.users.findById(row.user_id);
+    if (!user || !isNoLoginEmail(user.email)) throw new AppError('This employee already has a login; change it in Users', 409);
+    const email = String(data.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || isNoLoginEmail(email)) throw new AppError('Enter a login ID like ramesh@sarthi.staff', 400);
+    if (String(data.password || '').length < 8) throw new AppError('Password must be at least 8 characters', 400);
+    if (repos.users.emailExists(email, user.id)) throw new AppError('That login ID is already used', 409);
+    const role = this.#staffAppRole(firmId, actor);
+    repos.users.update(user.id, { email, roleId: role.id, passwordHash: bcrypt.hashSync(String(data.password), 10) });
+    const updated = this.getEmployee(id, actor);
+    audit(actor, req, 'update', 'employee', id, { appLogin: email }, { appLogin: null });
+    return updated;
+  }
+
   updateEmployee(id, data, actor, req) {
     need(actor, 'hr.employees.edit');
     const existing = this.#employeeRow(id);
+    // A no-login employee's name lives only here (they are not listed in Users).
+    if (data.fullName !== undefined) {
+      const user = repos.users.findById(existing.user_id);
+      const fullName = text(data.fullName, 120);
+      if (user && isNoLoginEmail(user.email) && fullName && fullName.toUpperCase() !== user.fullName) {
+        repos.users.update(user.id, { fullName: fullName.toUpperCase() });
+      }
+    }
     const p = this.#profile(data, existing);
     if (p.code && p.code !== existing.code && db().prepare('SELECT 1 FROM employees WHERE code = ? AND id != ?').get(p.code, id)) {
       throw new AppError(`Employee code ${p.code} is already used`, 409);
