@@ -11,6 +11,7 @@ import PageHeader, { Alert, LoadingState } from '../ui';
 import DocumentDialog from '../documents/DocumentDialog';
 import BulkDocumentBar from '../documents/BulkDocumentBar';
 import { runEach } from '../../lib/bulk-documents';
+import { shareFileName } from '../../lib/document-share';
 import EditInvoiceDialog from './EditInvoiceDialog';
 import ShortDescriptionDialog from './ShortDescriptionDialog';
 import CreditNoteDialog from '../notes/CreditNoteDialog';
@@ -171,7 +172,9 @@ Reason (optional):`);
   const loadPicked = async (onProgress) => {
     const docs = [];
     for (let i = 0; i < picked.length; i += 1) {
-      docs.push(await loadInvoice(picked[i].id));
+      const doc = await loadInvoice(picked[i].id);
+      doc.fileName = shareFileName(picked[i].invoiceNumber, 'Invoice');
+      docs.push(doc);
       onProgress(i + 1, picked.length);
     }
     return docs;

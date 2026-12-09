@@ -5,6 +5,8 @@ import { LAYOUTS, printHtml } from '../../lib/bill-document';
 import { combineHtml } from '../../lib/bulk-documents';
 import { downloadBlob, renderPdf } from '../../lib/document-share';
 
+const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
 const PAPERS = [
   { value: 'A4', label: 'A4', pdf: true },
   { value: 'A5', label: 'A5', pdf: true },
@@ -24,11 +26,11 @@ function stored(key, fallback, allowed) {
 }
 
 /**
- * Actions for the ticked rows of a document list: Print and PDF (one job / one file, each
- * document on its own page), CSV exports and Delete.
+ * Actions for the ticked rows of a document list: Print (one job, each document on its own page),
+ * PDF (a separate file for each document), CSV exports and Delete.
  *   count, noun ('invoice'), onClear()
- *   loadDocs(onProgress): Promise<[{ html(size, layout), defaultLayout? }]> for the ticked rows, in order
- *   fileBase: PDF file name without .pdf
+ *   loadDocs(onProgress): Promise<[{ html(size, layout), defaultLayout?, fileName? }]> for the ticked rows, in order
+ *   fileBase: file name stem for a document without its own fileName
  *   exports: [{ label, title?, run() }]   remove: { label, title?, run() } | null
  */
 export default function BulkDocumentBar({ count, noun, onClear, loadDocs, fileBase, exports = [], remove = null }) {
@@ -61,15 +63,19 @@ export default function BulkDocumentBar({ count, noun, onClear, loadDocs, fileBa
     setBusy(`${label}: loading 0 / ${count}…`);
     const docs = await loadDocs((done, total) => setBusy(`${label}: loading ${done} / ${total}…`));
     const chosen = stored('sacone.invoiceLayout', '', LAYOUTS.map((l) => l.value));
-    return docs.map((d) => d.html(paper, chosen || d.defaultLayout || 'classic'));
+    return docs.map((d, i) => ({ html: d.html(paper, chosen || d.defaultLayout || 'classic'), fileName: d.fileName || `${fileBase}-${i + 1}.pdf` }));
   };
 
-  const print = () => run('print', async () => printHtml(combineHtml(await pages('Print'))));
+  const print = () => run('print', async () => printHtml(combineHtml((await pages('Print')).map((d) => d.html))));
+  // One PDF file per document, named by its number, downloaded one after another.
   const pdf = () => run('pdf', async () => {
     const list = await pages('PDF');
-    setBusy(`PDF: drawing 0 / ${list.length}…`);
-    const blob = await renderPdf(list, paper, { onProgress: (done, total) => setBusy(`PDF: drawing ${done} / ${total}…`) });
-    downloadBlob(blob, `${fileBase}.pdf`);
+    for (let i = 0; i < list.length; i += 1) {
+      setBusy(`PDF: saving ${i + 1} / ${list.length}…`);
+      const blob = await renderPdf(list[i].html, paper);
+      downloadBlob(blob, list[i].fileName);
+      if (i < list.length - 1) await pause(400); // browsers drop downloads fired too close together
+    }
   });
 
   const btn = 'btn-secondary !min-h-0 whitespace-nowrap !px-3 !py-1.5 text-xs';
@@ -87,7 +93,7 @@ export default function BulkDocumentBar({ count, noun, onClear, loadDocs, fileBa
         </label>
         <button type="button" className={btn} onClick={print} disabled={Boolean(busy) || tooMany} title="One print job, each on its own page">🖨 Print</button>
         <button type="button" className={btn} onClick={pdf} disabled={Boolean(busy) || tooMany || !pdfOk}
-          title={pdfOk ? 'One PDF file, each on its own page' : 'PDF is A4 or A5; 58 / 80 mm is for receipt printers'}>📄 Download PDF</button>
+          title={pdfOk ? 'A separate PDF file for each, named by its number' : 'PDF is A4 or A5; 58 / 80 mm is for receipt printers'}>📄 Download PDFs</button>
         {exports.map((x) => (
           <button key={x.label} type="button" className={btn} title={x.title} disabled={Boolean(busy)} onClick={() => run('csv', x.run)}>{x.label}</button>
         ))}
