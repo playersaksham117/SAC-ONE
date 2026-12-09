@@ -27,6 +27,7 @@ import { eventsRouter } from './events.js';
 import { openingBalanceRouter } from './opening-balances.js';
 import { sharedDocumentRouter } from './shared-documents.js';
 import { crmRouter, attendanceRouter } from './crm.js';
+import { hrRouter, meRouter } from './hr.js';
 
 export const ROUTES = [
   // Core & security
@@ -71,6 +72,8 @@ export const ROUTES = [
   ['/api/supplier-payment-vouchers', supplierPaymentVoucherRouter],
   ['/api/crm', crmRouter],
   ['/api/attendance', attendanceRouter],
+  ['/api/hr', hrRouter], // employees, leave, advances, payroll
+  ['/api/me', meRouter], // My Work: the signed-in user's own HR data
 
   // Finance, analytics
   ['/api/finance', financeRouter],

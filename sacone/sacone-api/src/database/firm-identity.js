@@ -1,4 +1,4 @@
-import { DEFAULT_ROLES } from '../core/constants.js';
+import { DEFAULT_ROLES, viewOnlyKeys } from '../core/constants.js';
 import { generateId, nowIso } from '../core/utils.js';
 
 /**
@@ -18,7 +18,7 @@ export function roleDefaultsKey(role) {
 
 function defaultKeysFor(roleDef, allPermissions) {
   if (roleDef.allPermissions) return allPermissions.map((p) => p.permission_key);
-  if (roleDef.viewOnly) return allPermissions.filter((p) => p.action === 'view').map((p) => p.permission_key);
+  if (roleDef.viewOnly) return viewOnlyKeys(roleDef, allPermissions);
   const known = new Set(allPermissions.map((p) => p.permission_key));
   return (roleDef.permissionKeys || []).filter((k) => known.has(k));
 }

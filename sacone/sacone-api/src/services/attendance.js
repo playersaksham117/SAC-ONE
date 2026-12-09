@@ -42,7 +42,28 @@ function mapRecord(r) {
     source: r.source,
     note: r.note,
     markedBy: r.marked_by,
+    // 'leave' days: paid (casual / sick …) or unpaid (leave without pay)
+    paidLeave: r.status === 'leave' ? Boolean(r.paid_leave ?? 1) : null,
+    leaveRequestId: r.leave_request_id || null,
+    inLocation: r.in_lat != null ? { lat: r.in_lat, lng: r.in_lng, accuracy: r.in_accuracy } : null,
+    outLocation: r.out_lat != null ? { lat: r.out_lat, lng: r.out_lng, accuracy: r.out_accuracy } : null,
     updatedAt: r.updated_at,
+  };
+}
+
+/** Optional GPS position sent by the phone app: { lat, lng, accuracy } in degrees / metres, or null. */
+export function cleanLocation(loc) {
+  if (!loc || loc.lat == null || loc.lng == null) return null;
+  const lat = Number(loc.lat);
+  const lng = Number(loc.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new AppError('Location is not valid', 400, 'BAD_LOCATION');
+  }
+  const accuracy = Number(loc.accuracy);
+  return {
+    lat: Math.round(lat * 1e6) / 1e6,
+    lng: Math.round(lng * 1e6) / 1e6,
+    accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? Math.round(accuracy) : null,
   };
 }
 
@@ -81,8 +102,9 @@ export class AttendanceService {
     return mapRecord(db().prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?').get(userId, date));
   }
 
-  /** Check in (action 'in') or out ('out') now, from the ERP or a SAC-POS terminal. */
-  punch(userId, action, source = 'erp') {
+  /** Check in (action 'in') or out ('out') now, from the ERP, a SAC-POS terminal or the staff app (with GPS). */
+  punch(userId, action, source = 'erp', location = null) {
+    const loc = cleanLocation(location);
     const today = istDate();
     const now = new Date();
     const existing = this.#record(userId, today);
@@ -91,19 +113,22 @@ export class AttendanceService {
       if (existing?.checkIn) throw new AppError(`Already checked in today at ${existing.inTime}`, 409, 'ALREADY_IN');
       const late = istMinutes(now) > toMinutes(s.startTime) + s.graceMinutes ? 1 : 0;
       if (existing) {
-        db().prepare("UPDATE attendance SET status = 'present', check_in = ?, late = ?, source = ?, updated_at = ? WHERE id = ?")
-          .run(now.toISOString(), late, source, nowIso(), existing.id);
+        // e.g. a leave day the person came in on after all: it becomes a working day
+        db().prepare(`UPDATE attendance SET status = 'present', check_in = ?, late = ?, source = ?, paid_leave = 1, leave_request_id = NULL,
+          in_lat = ?, in_lng = ?, in_accuracy = ?, updated_at = ? WHERE id = ?`)
+          .run(now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), existing.id);
       } else {
-        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, late, source, created_at, updated_at)
-          VALUES (?, ?, ?, 'present', ?, ?, ?, ?, ?)`).run(generateId(), userId, today, now.toISOString(), late, source, nowIso(), nowIso());
+        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, late, source, in_lat, in_lng, in_accuracy, created_at, updated_at)
+          VALUES (?, ?, ?, 'present', ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(generateId(), userId, today, now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), nowIso());
       }
     } else if (action === 'out') {
       if (!existing?.checkIn) throw new AppError('Check in first', 409, 'NOT_IN');
       if (existing.checkOut) throw new AppError(`Already checked out today at ${existing.outTime}`, 409, 'ALREADY_OUT');
       const minutes = Math.max(0, Math.round((now - new Date(existing.checkIn)) / 60000));
       const status = s.halfDayHours > 0 && minutes < s.halfDayHours * 60 ? 'half_day' : 'present';
-      db().prepare('UPDATE attendance SET check_out = ?, minutes = ?, status = ?, updated_at = ? WHERE id = ?')
-        .run(now.toISOString(), minutes, status, nowIso(), existing.id);
+      db().prepare('UPDATE attendance SET check_out = ?, minutes = ?, status = ?, out_lat = ?, out_lng = ?, out_accuracy = ?, updated_at = ? WHERE id = ?')
+        .run(now.toISOString(), minutes, status, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), existing.id);
     } else {
       throw new AppError("Action must be 'in' or 'out'", 400);
     }
@@ -114,8 +139,7 @@ export class AttendanceService {
   me(query, actor) {
     need(actor, 'attendance.self.view');
     const month = isMonth(query.month) ? query.month : istDate().slice(0, 7);
-    const rows = db().prepare('SELECT * FROM attendance WHERE user_id = ? AND substr(work_date, 1, 7) = ? ORDER BY work_date DESC')
-      .all(actor.user.id, month).map(mapRecord);
+    const rows = this.monthRecords(actor.user.id, month);
     return {
       today: this.#record(actor.user.id, istDate()),
       date: istDate(),
@@ -124,6 +148,12 @@ export class AttendanceService {
       totals: this.#totals(rows),
       settings: this.settings(),
     };
+  }
+
+  /** One person's attendance rows for a 'YYYY-MM' month, newest first. */
+  monthRecords(userId, month) {
+    return db().prepare('SELECT * FROM attendance WHERE user_id = ? AND substr(work_date, 1, 7) = ? ORDER BY work_date DESC')
+      .all(userId, month).map(mapRecord);
   }
 
   checkIn(actor) {
@@ -176,6 +206,10 @@ export class AttendanceService {
         if (existing) { db().prepare('DELETE FROM attendance WHERE id = ?').run(existing.id); saved += 1; }
         continue;
       }
+      // 'unpaid_leave' (or status 'leave' + paidLeave false) = leave without pay
+      const unpaid = e.status === 'unpaid_leave' || (e.status === 'leave' && e.paidLeave === false);
+      if (unpaid) e.status = 'leave';
+      const paidLeave = e.status === 'leave' && unpaid ? 0 : 1;
       if (!STATUSES.includes(e.status)) throw new AppError('Unknown status', 400);
       const working = ['present', 'half_day'].includes(e.status);
       for (const t of [e.inTime, e.outTime]) if (t && !isHhmm(t)) throw new AppError('Times must be HH:MM', 400);
@@ -186,25 +220,32 @@ export class AttendanceService {
       const late = checkIn && toMinutes(e.inTime) > toMinutes(s.startTime) + s.graceMinutes ? 1 : 0;
       const note = String(e.note || '').trim().slice(0, 200) || null;
       const same = existing && existing.status === e.status && existing.inTime === (checkIn ? e.inTime : null)
-        && existing.outTime === (checkOut ? e.outTime : null) && (existing.note || null) === note;
+        && existing.outTime === (checkOut ? e.outTime : null) && (existing.note || null) === note
+        && (e.status !== 'leave' || existing.paidLeave === Boolean(paidLeave));
       if (same) continue;
       if (existing) {
+        // a day changed by hand no longer belongs to a leave request
         db().prepare(`UPDATE attendance SET status = ?, check_in = ?, check_out = ?, minutes = ?, late = ?, note = ?, source = 'admin',
-          marked_by = ?, updated_at = ? WHERE id = ?`).run(e.status, checkIn, checkOut, minutes, late, note, actor.user.id, nowIso(), existing.id);
+          paid_leave = ?, leave_request_id = CASE WHEN ? = 'leave' AND paid_leave = ? THEN leave_request_id ELSE NULL END,
+          marked_by = ?, updated_at = ? WHERE id = ?`)
+          .run(e.status, checkIn, checkOut, minutes, late, note, paidLeave, e.status, paidLeave, actor.user.id, nowIso(), existing.id);
       } else {
-        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, check_out, minutes, late, source, note, marked_by, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admin', ?, ?, ?, ?)`)
-          .run(generateId(), e.userId, data.date, e.status, checkIn, checkOut, minutes, late, note, actor.user.id, nowIso(), nowIso());
+        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, check_out, minutes, late, source, note, paid_leave, marked_by, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admin', ?, ?, ?, ?, ?)`)
+          .run(generateId(), e.userId, data.date, e.status, checkIn, checkOut, minutes, late, note, paidLeave, actor.user.id, nowIso(), nowIso());
       }
       saved += 1;
     }
     return { saved, ...this.register({ date: data.date }, actor) };
   }
 
+  totals(records) { return this.#totals(records); }
+
   #totals(records) {
-    const t = { present: 0, half_day: 0, absent: 0, leave: 0, holiday: 0, week_off: 0, late: 0, minutes: 0 };
+    const t = { present: 0, half_day: 0, absent: 0, leave: 0, unpaid_leave: 0, holiday: 0, week_off: 0, late: 0, minutes: 0 };
     for (const r of records) {
       t[r.status] += 1;
+      if (r.status === 'leave' && r.paidLeave === false) t.unpaid_leave += 1;
       if (r.late) t.late += 1;
       t.minutes += r.minutes;
     }

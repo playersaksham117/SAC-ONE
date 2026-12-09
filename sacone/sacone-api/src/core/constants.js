@@ -57,8 +57,13 @@ export const DEFAULT_ROLES = [
       'crm.contacts.view',
       'crm.leads.view', 'crm.leads.create', 'crm.leads.edit', 'crm.leads.delete', 'crm.leads.approve',
       'crm.activities.view', 'crm.activities.create',
-      'attendance.self.view', 'attendance.self.create',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create',
       'attendance.register.view', 'attendance.register.edit', 'attendance.reports.view',
+      'hr.employees.view', 'hr.employees.create', 'hr.employees.edit',
+      'hr.leave.view', 'hr.leave.approve',
+      'hr.advances.view', 'hr.advances.create',
+      'hr.payroll.view', 'hr.payroll.create',
+      'hr.settings.view',
       'finance.ledger.view', 'finance.ledger.create',
       'finance.bank_import.view', 'finance.bank_import.create', 'finance.bank_import.edit', 'finance.bank_import.approve',
       'reports.reports.view',
@@ -77,7 +82,7 @@ export const DEFAULT_ROLES = [
       'pos.quotations.view', 'pos.quotations.create', 'pos.quotations.approve',
       'products.products.view',
       'parties.customers.view', 'parties.customers.create',
-      'attendance.self.view', 'attendance.self.create',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create',
     ],
   },
   {
@@ -96,7 +101,7 @@ export const DEFAULT_ROLES = [
       'warehouse.stock_counts.view', 'warehouse.stock_counts.create', 'warehouse.stock_counts.edit', 'warehouse.stock_counts.approve',
       'warehouse.occupancy.view',
       'parties.suppliers.view', 'parties.suppliers.create', 'parties.suppliers.edit',
-      'attendance.self.view', 'attendance.self.create',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create',
     ],
   },
   {
@@ -113,7 +118,7 @@ export const DEFAULT_ROLES = [
       'warehouse.transfers.view', 'warehouse.transfers.create',
       'warehouse.stock_counts.view', 'warehouse.stock_counts.create',
       'warehouse.occupancy.view',
-      'attendance.self.view', 'attendance.self.create',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create',
     ],
   },
   {
@@ -132,7 +137,7 @@ export const DEFAULT_ROLES = [
       'reports.reports.view',
       'crm.leads.view', 'crm.leads.create', 'crm.leads.edit',
       'crm.activities.view', 'crm.activities.create',
-      'attendance.self.view', 'attendance.self.create',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create',
     ],
   },
   {
@@ -155,7 +160,8 @@ export const DEFAULT_ROLES = [
       'parties.customer_receipts.view', 'parties.customer_receipts.create', 'parties.customer_receipts.edit', 'parties.customer_receipts.approve',
       'parties.supplier_payments.view', 'parties.supplier_payments.create', 'parties.supplier_payments.edit', 'parties.supplier_payments.approve',
       'crm.activities.view',
-      'attendance.self.view', 'attendance.self.create', 'attendance.reports.view',
+      'attendance.self.view', 'attendance.self.create', 'hr.self.view', 'hr.self.create', 'attendance.reports.view',
+      'hr.employees.view', 'hr.advances.view', 'hr.advances.create', 'hr.payroll.view', 'hr.settings.view',
     ],
   },
   {
@@ -164,6 +170,8 @@ export const DEFAULT_ROLES = [
     description: 'Read-only access across modules',
     isSystem: true,
     viewOnly: true,
+    // pay and personal details stay with HR / payroll roles; everyone keeps their own (hr.self.view)
+    viewOnlyExclude: ['hr.employees.view', 'hr.leave.view', 'hr.advances.view', 'hr.payroll.view', 'hr.settings.view'],
   },
 ];
 
@@ -276,6 +284,21 @@ export const MODULE_DEFINITIONS = [
     ],
   },
   {
+    code: 'hr',
+    name: 'Employees & Payroll',
+    sortOrder: 14,
+    features: [
+      // My Work: my profile, leave, advances and payslips (only ever the signed-in user's own)
+      { code: 'self', name: 'My Work (self-service)', actions: ['view', 'create'] },
+      { code: 'employees', name: 'Employees', actions: ['view', 'create', 'edit'] },
+      { code: 'leave', name: 'Leave Requests', actions: ['view', 'approve'] },
+      { code: 'advances', name: 'Salary Advances', actions: ['view', 'create', 'delete'] },
+      // create = prepare a month's payroll; approve = lock it and mark it paid (posts to accounts)
+      { code: 'payroll', name: 'Payroll', actions: ['view', 'create', 'approve'] },
+      { code: 'settings', name: 'Payroll Settings & Leave Types', actions: ['view', 'edit'] },
+    ],
+  },
+  {
     code: 'finance',
     name: 'Finance',
     sortOrder: 9,
@@ -317,4 +340,10 @@ export const MODULE_DEFINITIONS = [
 
 export function buildPermissionKey(moduleCode, featureCode, action) {
   return `${moduleCode}.${featureCode}.${action}`;
+}
+
+/** The view permissions a read-only role gets: every `.view` key except those it excludes. */
+export function viewOnlyKeys(roleDef, allPermissions) {
+  const skip = new Set(roleDef.viewOnlyExclude || []);
+  return allPermissions.filter((p) => p.action === 'view' && !skip.has(p.permission_key)).map((p) => p.permission_key);
 }
