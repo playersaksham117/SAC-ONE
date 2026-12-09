@@ -1,0 +1,117 @@
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Linking, Pressable, Text, View } from 'react-native';
+import type { AttendanceRecord, MyAttendance, Profile } from '../../lib/api';
+import { dateLabel, hours, inr, time12 } from '../../lib/format';
+import { currentPosition } from '../../lib/location';
+import { can, useSession } from '../../lib/session';
+import { Button, Card, Loading, Message, Pill, Row, Screen, s } from '../../ui/kit';
+import { STATUS, colors } from '../../ui/theme';
+
+function useTicker(active: boolean) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 30000);
+    return () => clearInterval(t);
+  }, [active]);
+}
+
+const mapLink = (p: { lat: number; lng: number }) => `https://www.google.com/maps?q=${p.lat},${p.lng}`;
+
+/** Today: check in / out with the phone's location, and my profile. */
+export default function Today() {
+  const { api, info, logout, firms } = useSession();
+  const [att, setAtt] = useState<MyAttendance | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const [a, p] = await Promise.all([api<MyAttendance>('/api/me/attendance'), api<Profile>('/api/me/profile')]);
+      setAtt(a);
+      setProfile(p);
+    } catch (e) { setError((e as Error).message); }
+  }, [api]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const today = att?.today ?? null;
+  useTicker(Boolean(today?.checkIn && !today.checkOut));
+  const worked = !today?.checkIn ? 0 : today.checkOut ? today.minutes : Math.round((Date.now() - Date.parse(today.checkIn)) / 60000);
+
+  const punch = async (action: 'check-in' | 'check-out') => {
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      const where = await currentPosition();
+      const rec = await api<AttendanceRecord>(`/api/me/attendance/${action}`, { method: 'POST', body: { location: where.point } });
+      setNote(where.note ?? (where.point ? `Location recorded (±${Math.round(where.point.accuracy ?? 0)} m).` : ''));
+      setAtt((a) => (a ? { ...a, today: rec } : a));
+      load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const canPunch = can(info, 'attendance.self.create');
+  const emp = profile?.employee;
+  return (
+    <Screen
+      title={`Hello, ${info?.user.fullName.split(' ')[0] ?? ''}`}
+      subtitle={info?.firm?.name}
+      refreshing={refreshing}
+      onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}
+    >
+      <Message text={error} />
+      {!att ? <Loading /> : (
+        <Card style={{ alignItems: 'center', paddingVertical: 20 }}>
+          <Text style={s.muted}>{dateLabel(att.date)}</Text>
+          <Text style={{ fontSize: 40, fontWeight: '700', color: colors.text, marginTop: 8 }}>{hours(worked)}</Text>
+          <Text style={s.muted}>worked today</Text>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+            <Card style={{ minWidth: 110, alignItems: 'center', padding: 10 }}><Text style={s.muted}>In</Text><Text style={s.h2}>{time12(today?.inTime ?? null)}</Text></Card>
+            <Card style={{ minWidth: 110, alignItems: 'center', padding: 10 }}><Text style={s.muted}>Out</Text><Text style={s.h2}>{time12(today?.outTime ?? null)}</Text></Card>
+          </View>
+          {today?.late ? <Text style={{ color: colors.amber, marginTop: 8 }}>Late arrival (office opens {time12(att.settings.startTime)})</Text> : null}
+          {today && !today.checkIn ? <View style={{ marginTop: 8 }}><Pill text={STATUS[today.status]?.label ?? today.status} bg={colors.blueSoft} fg={colors.blue} /></View> : null}
+          <View style={{ alignSelf: 'stretch', marginTop: 16 }}>
+            {!canPunch ? <Message tone="info" text="Your role does not include check-in." /> : !today?.checkIn
+              ? <Button label="Check in" tone="green" busy={busy} onPress={() => punch('check-in')} />
+              : !today.checkOut
+                ? <Button label="Check out" busy={busy} onPress={() => punch('check-out')} />
+                : <Message tone="ok" text={`Day complete · ${STATUS[today.status]?.label ?? ''}`} />}
+          </View>
+          {today?.inLocation ? (
+            <Pressable onPress={() => Linking.openURL(mapLink(today.inLocation!))}><Text style={{ color: colors.blue, marginTop: 8, fontSize: 13 }}>📍 Check-in location</Text></Pressable>
+          ) : null}
+          <Message tone="info" text={note} />
+        </Card>
+      )}
+
+      <Card>
+        <Text style={s.h2}>Me</Text>
+        {!profile ? <Loading /> : !emp ? (
+          <Text style={s.muted}>No employee profile yet: ask HR to add you to Employees & Payroll. Attendance and leave still work.</Text>
+        ) : (
+          <View>
+            <Row label="Code" value={emp.code} />
+            <Row label="Designation" value={[emp.designation, emp.department].filter(Boolean).join(' · ') || '—'} />
+            <Row label="Joined" value={dateLabel(emp.joiningDate)} />
+            <Row label="Pay" value={`${inr(emp.salary)} ${emp.payType === 'monthly' ? 'per month' : 'per day'}`} />
+            <Row label="Paid to" value={emp.accountNumber ? `${emp.bankName ?? 'Bank'} ${emp.accountNumber}` : emp.upiId ?? '—'} />
+            <Row label="Advance due" value={inr(profile.advanceBalance)} />
+          </View>
+        )}
+      </Card>
+
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {firms.length > 1 ? <View style={{ flex: 1 }}><Button label="Switch firm" tone="light" onPress={() => router.push('/firm')} /></View> : null}
+        <View style={{ flex: 1 }}><Button label="Sign out" tone="danger" onPress={async () => { await logout(); router.replace('/'); }} /></View>
+      </View>
+      <Text style={[s.muted, { textAlign: 'center' }]}>{info?.user.email} · {info?.user.roleName}</Text>
+    </Screen>
+  );
+}
