@@ -113,14 +113,11 @@ async function loadPdfLibraries() {
   }
 }
 
-/** Render invoice HTML (A4 / A5) to a PDF Blob in the browser. Nothing is uploaded. */
-export async function renderPdf(html, size = 'A4') {
-  const [pageW, pageH] = PAGE_MM[size] || PAGE_MM.A4;
-  const margin = Number(/@page\s*\{[^}]*margin:\s*([\d.]+)mm/.exec(html)?.[1] ?? 8);
-  const contentW = pageW - 2 * margin;
-  const contentH = pageH - 2 * margin;
-
-  const [{ jsPDF }, { default: html2canvas }] = await loadPdfLibraries();
+/**
+ * Draw one document's HTML (A4 / A5) onto a canvas, in a hidden frame. Nothing is uploaded.
+ * contentW / contentH: the printable area in mm.
+ */
+async function captureCanvas(html, contentW, contentH, html2canvas) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.setAttribute('sandbox', 'allow-same-origin');
@@ -145,7 +142,6 @@ export async function renderPdf(html, size = 'A4') {
     frame.style.height = `${height}px`;
     await nextFrame();
     const options = { scale: 3, backgroundColor: '#ffffff', logging: false, useCORS: true, width, height, windowWidth: width, windowHeight: height, x: 0, y: 0, scrollX: 0, scrollY: 0 };
-    let canvas;
     try {
       // The browser's own layout: text sits in its rows exactly as on screen (html2canvas's own
       // text drawing puts it a little low, onto the cell borders).
@@ -155,51 +151,76 @@ export async function renderPdf(html, size = 'A4') {
       const { scale } = options;
       const raw = await html2canvas(doc.documentElement, { ...options, width: width + scale, height: height + scale, foreignObjectRendering: true });
       if (isBlank(raw)) throw new Error('blank capture');
-      canvas = document.createElement('canvas');
+      const canvas = document.createElement('canvas');
       canvas.width = width * scale;
       canvas.height = height * scale;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(raw, scale * scale, scale * scale, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      return canvas;
     } catch {
-      canvas = await html2canvas(doc.body, options);
+      return await html2canvas(doc.body, options);
     }
-
-    const pdf = new jsPDF({ unit: 'mm', format: size.toLowerCase(), orientation: 'portrait', compress: true });
-    let mmPerPx = contentW / canvas.width;
-    const fullH = canvas.height * mmPerPx;
-    // One page that came out up to 4% too tall (rounding, a long address) is shrunk onto the
-    // page and centred, instead of spilling a sliver onto page 2.
-    if (fullH > contentH && fullH <= contentH * 1.04) {
-      mmPerPx = contentH / canvas.height;
-      const w = canvas.width * mmPerPx;
-      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (pageW - w) / 2, margin, w, contentH, undefined, 'FAST');
-      return pdf.output('blob');
-    }
-    if (fullH <= contentH) {
-      // fits: centred across the page, top margin as set by the document
-      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', margin, margin, contentW, fullH, undefined, 'FAST');
-      return pdf.output('blob');
-    }
-    const pagePx = Math.floor(contentH / mmPerPx);
-    const slice = document.createElement('canvas');
-    slice.width = canvas.width;
-    for (let y = 0, page = 0; y < canvas.height; y += pagePx, page += 1) {
-      const h = Math.min(pagePx, canvas.height - y);
-      if (page > 0 && h * mmPerPx < 2) break; // sub-2 mm sliver from layout rounding
-      slice.height = h;
-      const ctx = slice.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, slice.width, h);
-      ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
-      if (page > 0) pdf.addPage();
-      pdf.addImage(slice.toDataURL('image/png'), 'PNG', margin, margin, contentW, h * mmPerPx, undefined, 'FAST');
-    }
-    return pdf.output('blob');
   } finally {
     frame.remove();
   }
+}
+
+/** Put one captured document onto the PDF, starting on a new page unless it is the first. */
+function addDocument(pdf, canvas, { pageW, margin, contentW, contentH }, first) {
+  let mmPerPx = contentW / canvas.width;
+  const fullH = canvas.height * mmPerPx;
+  // One page that came out up to 4% too tall (rounding, a long address) is shrunk onto the
+  // page and centred, instead of spilling a sliver onto page 2.
+  if (fullH > contentH && fullH <= contentH * 1.04) {
+    if (!first) pdf.addPage();
+    mmPerPx = contentH / canvas.height;
+    const w = canvas.width * mmPerPx;
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', (pageW - w) / 2, margin, w, contentH, undefined, 'FAST');
+    return;
+  }
+  if (fullH <= contentH) {
+    // fits: centred across the page, top margin as set by the document
+    if (!first) pdf.addPage();
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', margin, margin, contentW, fullH, undefined, 'FAST');
+    return;
+  }
+  const pagePx = Math.floor(contentH / mmPerPx);
+  const slice = document.createElement('canvas');
+  slice.width = canvas.width;
+  for (let y = 0, page = 0; y < canvas.height; y += pagePx, page += 1) {
+    const h = Math.min(pagePx, canvas.height - y);
+    if (page > 0 && h * mmPerPx < 2) break; // sub-2 mm sliver from layout rounding
+    slice.height = h;
+    const ctx = slice.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, slice.width, h);
+    ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+    if (!first || page > 0) pdf.addPage();
+    pdf.addImage(slice.toDataURL('image/png'), 'PNG', margin, margin, contentW, h * mmPerPx, undefined, 'FAST');
+  }
+}
+
+/**
+ * Render invoice HTML (A4 / A5) to a PDF Blob in the browser. Nothing is uploaded.
+ * `html` may be a list: one PDF with each document starting on a new page.
+ * onProgress(done, total) is called after each document.
+ */
+export async function renderPdf(html, size = 'A4', { onProgress } = {}) {
+  const list = Array.isArray(html) ? html : [html];
+  if (!list.length) throw new Error('Nothing to put in the PDF');
+  const [pageW, pageH] = PAGE_MM[size] || PAGE_MM.A4;
+  const [{ jsPDF }, { default: html2canvas }] = await loadPdfLibraries();
+  const pdf = new jsPDF({ unit: 'mm', format: size.toLowerCase(), orientation: 'portrait', compress: true });
+  for (let i = 0; i < list.length; i += 1) {
+    const margin = Number(/@page\s*\{[^}]*margin:\s*([\d.]+)mm/.exec(list[i])?.[1] ?? 8);
+    const geom = { pageW, margin, contentW: pageW - 2 * margin, contentH: pageH - 2 * margin };
+    const canvas = await captureCanvas(list[i], geom.contentW, geom.contentH, html2canvas);
+    addDocument(pdf, canvas, geom, i === 0);
+    onProgress?.(i + 1, list.length);
+  }
+  return pdf.output('blob');
 }
 
 export function canShareFiles() {

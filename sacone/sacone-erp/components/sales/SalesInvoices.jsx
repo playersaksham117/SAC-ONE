@@ -9,6 +9,8 @@ import { downloadCsv, toCsv } from '../../lib/csv';
 import { SALES_ITEM_COLUMNS, firmSlug } from '../../lib/item-register';
 import PageHeader, { Alert, LoadingState } from '../ui';
 import DocumentDialog from '../documents/DocumentDialog';
+import BulkDocumentBar from '../documents/BulkDocumentBar';
+import { runEach } from '../../lib/bulk-documents';
 import EditInvoiceDialog from './EditInvoiceDialog';
 import ShortDescriptionDialog from './ShortDescriptionDialog';
 import CreditNoteDialog from '../notes/CreditNoteDialog';
@@ -158,6 +160,49 @@ Reason (optional):`);
   const rows = data.items || [];
   const sum = (key) => rows.reduce((s, r) => s + Number(r[key] || 0), 0);
 
+  // Ticked rows for Print / PDF / CSV / Delete together; a new search or sort starts afresh.
+  const [selected, setSelected] = useState(() => new Set());
+  useEffect(() => { setSelected(new Set()); }, [applied, sort]);
+  const picked = rows.filter((r) => selected.has(r.id));
+  const allTicked = rows.length > 0 && picked.length === rows.length;
+  const tick = (id) => setSelected((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const tickAll = () => setSelected(allTicked ? new Set() : new Set(rows.map((r) => r.id)));
+
+  const loadPicked = async (onProgress) => {
+    const docs = [];
+    for (let i = 0; i < picked.length; i += 1) {
+      docs.push(await loadInvoice(picked[i].id));
+      onProgress(i + 1, picked.length);
+    }
+    return docs;
+  };
+  const pickedName = () => (picked.length === 1 ? picked[0].invoiceNumber.replace(/[^A-Za-z0-9-]+/g, '-') : `${picked.length}-invoices-${today()}`);
+  const pickedCsv = () => downloadCsv(`sales-invoices-${pickedName()}.csv`, toCsv(picked, INVOICE_COLUMNS));
+  const pickedItemsCsv = async () => {
+    const numbers = new Set(picked.map((r) => r.invoiceNumber));
+    const all = await apiRequest(`/api/pos/sales/item-lines?${queryString(applied, 5000, sort)}`);
+    const lines = (all.items || []).filter((l) => numbers.has(l.number));
+    downloadCsv(`sales-items-${firmSlug(lines)}-${pickedName()}.csv`, toCsv(lines, SALES_ITEM_COLUMNS));
+  };
+  const deletePicked = async () => {
+    const can = picked.filter((r) => r.status === 'completed');
+    const skip = picked.length - can.length;
+    if (!can.length) throw new Error('None of the ticked invoices can be deleted (only completed bills, not returned or already deleted ones).');
+    const total = can.reduce((t, r) => t + Number(r.grandTotal || 0), 0);
+    const reason = window.prompt(`Delete ${can.length} invoice${can.length === 1 ? '' : 's'} (${money(total)})?
+${can.slice(0, 8).map((r) => r.invoiceNumber).join(', ')}${can.length > 8 ? ` and ${can.length - 8} more` : ''}${skip ? `
+${skip} ticked bill${skip === 1 ? ' is' : 's are'} returned or deleted already and will be left as ${skip === 1 ? 'it is' : 'they are'}.` : ''}
+Their items go back to stock and any credit comes off the customers.
+
+Reason (optional):`);
+    if (reason === null) return;
+    const { done, failed } = await runEach(can, (r) => apiRequest(`/api/pos/sales/${r.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) }));
+    setSelected(new Set());
+    setMessage(done ? `${done} invoice${done === 1 ? '' : 's'} deleted; stock restored.` : '');
+    setError(failed.length ? `Not deleted: ${failed.map((f) => `${f.item.invoiceNumber} (${f.error})`).join('; ')}` : '');
+    load(true);
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -239,10 +284,29 @@ Reason (optional):`);
       {loading ? <LoadingState /> : rows.length === 0 ? (
         <EmptyPanel title="No invoices" description="Sales made on SAC-POS phones appear here once they sync." />
       ) : (
+        <>
+        {picked.length > 0 && (
+          <BulkDocumentBar
+            count={picked.length}
+            noun="invoice"
+            onClear={() => setSelected(new Set())}
+            loadDocs={loadPicked}
+            fileBase={`Invoices-${pickedName()}`}
+            exports={[
+              { label: '⬇ CSV', title: 'One row per ticked invoice', run: pickedCsv },
+              { label: '⬇ Item-wise CSV', title: 'One row per item of the ticked invoices: firm, customer, HSN, rate, taxes', run: pickedItemsCsv },
+            ]}
+            remove={isOwner ? { label: '🗑 Delete', title: 'Delete the ticked bills (owner only); stock goes back', run: deletePicked } : null}
+          />
+        )}
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
+                <th className="w-10 py-3 pl-4">
+                  <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={allTicked} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allTicked; }}
+                    onChange={tickAll} aria-label={allTicked ? 'Untick all invoices' : 'Tick all invoices shown'} />
+                </th>
                 <SortTh col="invoice" sort={sort} setSort={setSort}>Invoice</SortTh>
                 <SortTh col="date" sort={sort} setSort={setSort}>Date</SortTh>
                 <SortTh col="customer" sort={sort} setSort={setSort} text>Customer</SortTh>
@@ -256,7 +320,10 @@ Reason (optional):`);
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50">
+                <tr key={s.id} className={selected.has(s.id) ? 'bg-brand-50/60' : 'hover:bg-slate-50'}>
+                  <td className="w-10 py-3 pl-4">
+                    <input type="checkbox" className="h-4 w-4 cursor-pointer" checked={selected.has(s.id)} onChange={() => tick(s.id)} aria-label={`Tick invoice ${s.invoiceNumber}`} />
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs font-semibold">
                     {s.invoiceNumber}
                     {s.documentType === 'quick_bill' && <span className="ml-1 rounded-full bg-violet-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-violet-700">Quick Bill</span>}
@@ -301,6 +368,7 @@ Reason (optional):`);
             <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Showing the first {rows.length} of {data.total} in this order. Narrow the filters to see the rest; Export CSV includes all matches.</p>
           )}
         </div>
+        </>
       )}
 
       {descId && (
