@@ -6,6 +6,7 @@ import { AppError, sendError } from './core/http.js';
 import { ROUTES } from './routes/registry.js';
 import { getDatabaseHealth } from './database/mongo.js';
 import { compressReplies } from './core/compress.js';
+import { admsRouter } from './routes/adms.js';
 
 /**
  * Build the Express application (no network listener) — used by the server
@@ -29,6 +30,8 @@ export function createApp() {
     },
   }));
   app.use(compressReplies());
+  // Fingerprint attendance machines send plain text: before the JSON / form parsers.
+  app.use('/iclock', admsRouter);
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true }));
 

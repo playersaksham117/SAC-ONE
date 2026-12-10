@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import type { AttendanceRecord, MyAttendance, Profile } from '../../lib/api';
 import { dateLabel, hours, inr, time12 } from '../../lib/format';
+import { confirmBiometric } from '../../lib/biometric';
 import { currentPosition } from '../../lib/location';
 import { can, useSession } from '../../lib/session';
-import { Button, Card, Loading, Message, Pill, Row, Screen, s } from '../../ui/kit';
+import { Button, Card, Field, Loading, Message, Pill, Row, Screen, s } from '../../ui/kit';
 import { STATUS, colors } from '../../ui/theme';
 
 function useTicker(active: boolean) {
@@ -28,6 +29,7 @@ export default function Today() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [code, setCode] = useState('');
 
   const load = useCallback(async () => {
     setError('');
@@ -43,13 +45,24 @@ export default function Today() {
   useTicker(Boolean(today?.checkIn && !today.checkOut));
   const worked = !today?.checkIn ? 0 : today.checkOut ? today.minutes : Math.round((Date.now() - Date.parse(today.checkIn)) / 60000);
 
+  const method = profile?.employee?.checkinMethod ?? 'app';
+  const needsBiometric = method === 'biometric' || method === 'biometric_code';
+  const needsCode = method === 'code' || method === 'biometric_code';
+
   const punch = async (action: 'check-in' | 'check-out') => {
     setBusy(true);
     setError('');
     setNote('');
     try {
+      const withCode = action === 'check-in' && needsCode;
+      if (withCode && !/^\d{6}$/.test(code)) throw new Error('Enter the 6-digit check-in code from your manager.');
+      if (needsBiometric) await confirmBiometric(action === 'check-in' ? 'check in' : 'check out');
       const where = await currentPosition();
-      const rec = await api<AttendanceRecord>(`/api/me/attendance/${action}`, { method: 'POST', body: { location: where.point } });
+      const rec = await api<AttendanceRecord>(`/api/me/attendance/${action}`, {
+        method: 'POST',
+        body: { location: where.point, ...(needsBiometric ? { biometric: true } : {}), ...(withCode ? { code } : {}) },
+      });
+      setCode('');
       setNote(where.note ?? (where.point ? `Location recorded (±${Math.round(where.point.accuracy ?? 0)} m).` : ''));
       setAtt((a) => (a ? { ...a, today: rec } : a));
       load();
@@ -78,11 +91,22 @@ export default function Today() {
           {today?.late ? <Text style={{ color: colors.amber, marginTop: 8 }}>Late arrival (office opens {time12(att.settings.startTime)})</Text> : null}
           {today && !today.checkIn ? <View style={{ marginTop: 8 }}><Pill text={STATUS[today.status]?.label ?? today.status} bg={colors.blueSoft} fg={colors.blue} /></View> : null}
           <View style={{ alignSelf: 'stretch', marginTop: 16 }}>
-            {!canPunch ? <Message tone="info" text="Your role does not include check-in." /> : !today?.checkIn
-              ? <Button label="Check in" tone="green" busy={busy} onPress={() => punch('check-in')} />
-              : !today.checkOut
-                ? <Button label="Check out" busy={busy} onPress={() => punch('check-out')} />
-                : <Message tone="ok" text={`Day complete · ${STATUS[today.status]?.label ?? ''}`} />}
+            {!canPunch ? <Message tone="info" text="Your role does not include check-in." />
+              : method === 'machine' ? <Message tone="info" text="Your attendance is marked on the fingerprint machine. Punch there when you come in and when you leave." />
+              : !today?.checkIn
+                ? (
+                  <View style={{ gap: 10 }}>
+                    {needsCode ? (
+                      <Field label="Check-in code from your manager" value={code} keyboardType="number-pad" maxLength={6} placeholder="6 digits"
+                        onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} />
+                    ) : null}
+                    <Button label={needsBiometric ? 'Check in with fingerprint' : 'Check in'} tone="green" busy={busy}
+                      disabled={needsCode && code.length !== 6} onPress={() => punch('check-in')} />
+                  </View>
+                )
+                : !today.checkOut
+                  ? <Button label={needsBiometric ? 'Check out with fingerprint' : 'Check out'} busy={busy} onPress={() => punch('check-out')} />
+                  : <Message tone="ok" text={`Day complete · ${STATUS[today.status]?.label ?? ''}`} />}
           </View>
           {today?.inLocation ? (
             <Pressable onPress={() => Linking.openURL(mapLink(today.inLocation!))}><Text style={{ color: colors.blue, marginTop: 8, fontSize: 13 }}>📍 Check-in location</Text></Pressable>

@@ -41,6 +41,12 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "SACONE Staff uses Face ID to confirm it is you when you check in or out."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "SACONE Staff records where you are when you check in or out."

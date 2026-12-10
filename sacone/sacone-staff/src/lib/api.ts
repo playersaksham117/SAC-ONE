@@ -86,7 +86,10 @@ export interface MyAttendance {
 export interface Employee {
   code: string; designation: string | null; department: string | null; joiningDate: string | null; payType: 'monthly' | 'daily';
   salary: number; overtimeRate: number; bankName: string | null; accountNumber: string | null; ifsc: string | null; upiId: string | null; phone: string | null;
+  /** how this person checks in: app | biometric | code | biometric_code | machine */
+  checkinMethod?: CheckinMethod; machineUserId?: string | null;
 }
+export type CheckinMethod = 'app' | 'biometric' | 'code' | 'biometric_code' | 'machine';
 export interface Profile {
   user: { id: string; fullName: string; email: string; roleName: string };
   firm: { id: string; name: string } | null;

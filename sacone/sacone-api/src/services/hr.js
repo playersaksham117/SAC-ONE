@@ -10,6 +10,8 @@ import {
 } from '../database/firm-identity.js';
 import { repos } from '../repositories/index.js';
 import { attendanceService } from './attendance.js';
+import { CHECKIN_METHODS, CHECKIN_METHOD_LABELS, currentCheckinCode } from './checkin.js';
+import { attendanceDeviceService } from './attendance-devices.js';
 import { authService, isFirmAdmin, userService } from './index.js';
 import { payslipHtml } from './payslip-document.js';
 
@@ -84,6 +86,8 @@ function mapEmployee(r, user) {
     address: r.address,
     notes: r.notes,
     isActive: Boolean(r.is_active),
+    checkinMethod: r.checkin_method || 'app',
+    machineUserId: r.machine_user_id || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -267,6 +271,7 @@ export class HrService {
         ? repos.financeAccounts.findAll().map((a) => ({ id: a.id, name: a.name, accountType: a.accountType }))
         : [],
       paymentModes: PAYMENT_MODES,
+      checkinMethods: CHECKIN_METHODS.map((value) => ({ value, label: CHECKIN_METHOD_LABELS[value] })),
       roles,
       departments,
     };
@@ -359,6 +364,18 @@ export class HrService {
       out.phone = phone || null;
     }
     if (has('isActive')) out.isActive = Boolean(data.isActive);
+    if (has('checkinMethod')) {
+      if (!CHECKIN_METHODS.includes(data.checkinMethod)) throw new AppError('Choose how this employee checks in', 400);
+      out.checkinMethod = data.checkinMethod;
+    }
+    if (has('machineUserId')) {
+      const id = String(data.machineUserId ?? '').trim();
+      if (id && !/^[0-9A-Za-z]{1,20}$/.test(id)) throw new AppError('Machine user ID is the number given to this person on the fingerprint machine', 400);
+      out.machineUserId = id || null;
+    }
+    const method = out.checkinMethod ?? existing.checkin_method;
+    const machineId = out.machineUserId !== undefined ? out.machineUserId : existing.machine_user_id;
+    if (method === 'machine' && !machineId) throw new AppError('Enter the machine user ID for "Attendance machine only"', 400);
     return out;
   }
 
@@ -372,6 +389,7 @@ export class HrService {
     // Check the profile before any login is created, so a rejected form leaves no stray login behind.
     const p = this.#profile({ code: data.code || this.#nextCode(), payType: 'monthly', ...data });
     if (db().prepare('SELECT 1 FROM employees WHERE code = ?').get(p.code)) throw new AppError(`Employee code ${p.code} is already used`, 409);
+    this.#checkMachineId(p.machineUserId);
     let userId = data.userId;
     if (!userId && data.noLogin) {
       userId = this.#createNoLoginUser(data, firmId, actor);
@@ -392,11 +410,13 @@ export class HrService {
     const id = generateId();
     const now = nowIso();
     db().prepare(`INSERT INTO employees (id, user_id, code, designation, department, joining_date, leaving_date, pay_type, salary, overtime_rate,
-        bank_name, account_number, ifsc, upi_id, phone, address, notes, is_active, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        bank_name, account_number, ifsc, upi_id, phone, address, notes, is_active, checkin_method, machine_user_id, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, userId, p.code, p.designation ?? null, p.department ?? null, p.joiningDate ?? null, p.leavingDate ?? null, p.payType,
         p.salary ?? 0, p.overtimeRate ?? 0, p.bankName ?? null, p.accountNumber ?? null, p.ifsc ?? null, p.upiId ?? null,
-        p.phone ?? null, p.address ?? null, p.notes ?? null, p.isActive === false ? 0 : 1, actor.user.id, now, now);
+        p.phone ?? null, p.address ?? null, p.notes ?? null, p.isActive === false ? 0 : 1, p.checkinMethod ?? 'app', p.machineUserId ?? null,
+        actor.user.id, now, now);
+    if (p.machineUserId) attendanceDeviceService.claimPunches(p.machineUserId, userId);
     const created = this.getEmployee(id, actor);
     audit(actor, req, 'create', 'employee', id, created);
     return created;
@@ -465,19 +485,28 @@ export class HrService {
     if (p.code && p.code !== existing.code && db().prepare('SELECT 1 FROM employees WHERE code = ? AND id != ?').get(p.code, id)) {
       throw new AppError(`Employee code ${p.code} is already used`, 409);
     }
+    if (p.machineUserId !== undefined && p.machineUserId !== existing.machine_user_id) this.#checkMachineId(p.machineUserId, id);
     const cols = {
       code: 'code', designation: 'designation', department: 'department', joiningDate: 'joining_date', leavingDate: 'leaving_date',
       payType: 'pay_type', salary: 'salary', overtimeRate: 'overtime_rate', bankName: 'bank_name', accountNumber: 'account_number',
       ifsc: 'ifsc', upiId: 'upi_id', phone: 'phone', address: 'address', notes: 'notes', isActive: 'is_active',
+      checkinMethod: 'checkin_method', machineUserId: 'machine_user_id',
     };
     const keys = Object.keys(p);
     if (keys.length) {
       db().prepare(`UPDATE employees SET ${keys.map((k) => `${cols[k]} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
         .run(...keys.map((k) => (k === 'isActive' ? (p[k] ? 1 : 0) : p[k])), nowIso(), id);
     }
+    if (p.machineUserId && p.machineUserId !== existing.machine_user_id) attendanceDeviceService.claimPunches(p.machineUserId, existing.user_id);
     const updated = this.getEmployee(id, actor);
     audit(actor, req, 'update', 'employee', id, updated, mapEmployee(existing));
     return updated;
+  }
+
+  #checkMachineId(machineUserId, exceptId = '') {
+    if (!machineUserId) return;
+    const other = db().prepare('SELECT code FROM employees WHERE machine_user_id = ? AND id != ?').get(machineUserId, exceptId);
+    if (other) throw new AppError(`Machine user ID ${machineUserId} is already given to ${other.code}`, 409);
   }
 
   #employeeOfUser(userId) {
@@ -1107,13 +1136,21 @@ export class HrService {
   }
 
   /** My attendance for a month, as on the Attendance page, plus my leave days. */
+  /** The live check-in code, for managers / admins to read out (changes every 2 minutes). */
+  checkinCode(actor) {
+    need(actor, 'attendance.register.edit');
+    const usedBy = db().prepare("SELECT COUNT(*) AS n FROM employees WHERE is_active = 1 AND checkin_method IN ('code', 'biometric_code')").get().n;
+    return { ...currentCheckinCode(), employees: usedBy };
+  }
+
   myAttendance(query, actor) {
     return attendanceService.me(query, actor);
   }
 
   myPunch(action, data, actor) {
     need(actor, 'attendance.self.create');
-    return attendanceService.punch(actor.user.id, action, data.source === 'erp' ? 'erp' : 'app', data.location || null);
+    const proof = { biometric: data.biometric === true, code: data.code };
+    return attendanceService.punch(actor.user.id, action, data.source === 'erp' ? 'erp' : 'app', data.location || null, proof);
   }
 }
 

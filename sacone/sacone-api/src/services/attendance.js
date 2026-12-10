@@ -7,6 +7,7 @@ import { currentFirmId } from '../database/context.js';
 import { getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService } from './index.js';
+import { checkinGuard } from './checkin.js';
 
 /**
  * Attendance of the firm's users (User Management). Staff check in / out from the ERP or SAC-POS;
@@ -47,6 +48,9 @@ function mapRecord(r) {
     leaveRequestId: r.leave_request_id || null,
     inLocation: r.in_lat != null ? { lat: r.in_lat, lng: r.in_lng, accuracy: r.in_accuracy } : null,
     outLocation: r.out_lat != null ? { lat: r.out_lat, lng: r.out_lng, accuracy: r.out_accuracy } : null,
+    // how the check-in / check-out was confirmed: 'app', 'biometric', 'code', 'biometric+code', 'machine', 'erp', 'pos'
+    inVerified: r.in_verified || null,
+    outVerified: r.out_verified || null,
     updatedAt: r.updated_at,
   };
 }
@@ -102,9 +106,14 @@ export class AttendanceService {
     return mapRecord(db().prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?').get(userId, date));
   }
 
-  /** Check in (action 'in') or out ('out') now, from the ERP, a SAC-POS terminal or the staff app (with GPS). */
-  punch(userId, action, source = 'erp', location = null) {
+  /**
+   * Check in (action 'in') or out ('out') now, from the ERP, a SAC-POS terminal or the staff app (with GPS).
+   * proof: { biometric?, code? } from the Staff app, checked against the employee's check-in method.
+   */
+  punch(userId, action, source = 'erp', location = null, proof = {}) {
+    if (action !== 'in' && action !== 'out') throw new AppError("Action must be 'in' or 'out'", 400);
     const loc = cleanLocation(location);
+    const verified = checkinGuard(userId, action, source, proof);
     const today = istDate();
     const now = new Date();
     const existing = this.#record(userId, today);
@@ -115,24 +124,58 @@ export class AttendanceService {
       if (existing) {
         // e.g. a leave day the person came in on after all: it becomes a working day
         db().prepare(`UPDATE attendance SET status = 'present', check_in = ?, late = ?, source = ?, paid_leave = 1, leave_request_id = NULL,
-          in_lat = ?, in_lng = ?, in_accuracy = ?, updated_at = ? WHERE id = ?`)
-          .run(now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), existing.id);
+          in_lat = ?, in_lng = ?, in_accuracy = ?, in_verified = ?, updated_at = ? WHERE id = ?`)
+          .run(now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, verified, nowIso(), existing.id);
       } else {
-        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, late, source, in_lat, in_lng, in_accuracy, created_at, updated_at)
-          VALUES (?, ?, ?, 'present', ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(generateId(), userId, today, now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), nowIso());
+        db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, late, source, in_lat, in_lng, in_accuracy, in_verified, created_at, updated_at)
+          VALUES (?, ?, ?, 'present', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(generateId(), userId, today, now.toISOString(), late, source, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, verified, nowIso(), nowIso());
       }
     } else if (action === 'out') {
       if (!existing?.checkIn) throw new AppError('Check in first', 409, 'NOT_IN');
       if (existing.checkOut) throw new AppError(`Already checked out today at ${existing.outTime}`, 409, 'ALREADY_OUT');
       const minutes = Math.max(0, Math.round((now - new Date(existing.checkIn)) / 60000));
       const status = s.halfDayHours > 0 && minutes < s.halfDayHours * 60 ? 'half_day' : 'present';
-      db().prepare('UPDATE attendance SET check_out = ?, minutes = ?, status = ?, out_lat = ?, out_lng = ?, out_accuracy = ?, updated_at = ? WHERE id = ?')
-        .run(now.toISOString(), minutes, status, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, nowIso(), existing.id);
-    } else {
-      throw new AppError("Action must be 'in' or 'out'", 400);
+      db().prepare('UPDATE attendance SET check_out = ?, minutes = ?, status = ?, out_lat = ?, out_lng = ?, out_accuracy = ?, out_verified = ?, updated_at = ? WHERE id = ?')
+        .run(now.toISOString(), minutes, status, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, verified, nowIso(), existing.id);
     }
     return this.#record(userId, today);
+  }
+
+  /**
+   * Rebuild one person's day from the fingerprint machine's punches: the first punch is the
+   * check-in, the last (if later) the check-out. A check-in / out already made in the app is kept
+   * when it is earlier / later. Days marked by hand (source 'admin') are left alone.
+   */
+  applyMachineDay(userId, date) {
+    const punches = db().prepare('SELECT punch_at FROM attendance_machine_punches WHERE user_id = ? AND work_date = ? ORDER BY punch_at')
+      .all(userId, date).map((r) => r.punch_at);
+    if (!punches.length) return null;
+    const existing = this.#record(userId, date);
+    if (existing?.source === 'admin') return existing;
+    const s = this.settings();
+    const first = punches[0];
+    const last = punches[punches.length - 1];
+    const inFromMachine = !existing?.checkIn || first < existing.checkIn;
+    const checkIn = inFromMachine ? first : existing.checkIn;
+    let checkOut = existing?.checkOut || null;
+    let outFromMachine = false;
+    if (last > checkIn && (!checkOut || last > checkOut)) { checkOut = last; outFromMachine = true; }
+    const minutes = checkOut ? Math.max(0, Math.round((new Date(checkOut) - new Date(checkIn)) / 60000)) : 0;
+    const status = checkOut && s.halfDayHours > 0 && minutes < s.halfDayHours * 60 ? 'half_day' : 'present';
+    const late = istMinutes(new Date(checkIn)) > toMinutes(s.startTime) + s.graceMinutes ? 1 : 0;
+    if (existing) {
+      db().prepare(`UPDATE attendance SET status = ?, check_in = ?, check_out = ?, minutes = ?, late = ?, paid_leave = 1, leave_request_id = NULL,
+        source = CASE WHEN check_in IS NULL THEN 'machine' ELSE source END,
+        in_verified = CASE WHEN ? THEN 'machine' ELSE in_verified END, out_verified = CASE WHEN ? THEN 'machine' ELSE out_verified END,
+        updated_at = ? WHERE id = ?`)
+        .run(status, checkIn, checkOut, minutes, late, inFromMachine ? 1 : 0, outFromMachine ? 1 : 0, nowIso(), existing.id);
+    } else {
+      db().prepare(`INSERT INTO attendance (id, user_id, work_date, status, check_in, check_out, minutes, late, source, in_verified, out_verified, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'machine', 'machine', ?, ?, ?)`)
+        .run(generateId(), userId, date, status, checkIn, checkOut, minutes, late, checkOut ? 'machine' : null, nowIso(), nowIso());
+    }
+    return this.#record(userId, date);
   }
 
   /** My today and my month. */

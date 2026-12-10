@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { hrService } from '../services/hr.js';
+import { attendanceDeviceService } from '../services/attendance-devices.js';
 
 const ok = (fn, status = 200) => asyncHandler(async (req, res) => sendSuccess(res, fn(req), status));
 
@@ -19,6 +20,11 @@ hrRouter.post('/employees', ok((req) => hrService.createEmployee(req.body || {},
 hrRouter.get('/employees/:id', ok((req) => hrService.getEmployee(req.params.id, req.actor)));
 hrRouter.post('/employees/:id/app-login', ok((req) => hrService.giveAppLogin(req.params.id, req.body || {}, req.actor, req)));
 hrRouter.put('/employees/:id', ok((req) => hrService.updateEmployee(req.params.id, req.body || {}, req.actor, req)));
+
+hrRouter.get('/checkin-code', ok((req) => hrService.checkinCode(req.actor)));
+hrRouter.get('/attendance-devices', ok((req) => attendanceDeviceService.list(req.actor)));
+hrRouter.post('/attendance-devices', ok((req) => attendanceDeviceService.add(req.body || {}, req.actor), 201));
+hrRouter.post('/attendance-devices/:id/active', ok((req) => attendanceDeviceService.setActive(req.params.id, Boolean(req.body?.active), req.actor)));
 
 hrRouter.get('/leave-types', ok((req) => hrService.listLeaveTypes(req.actor)));
 hrRouter.post('/leave-types', ok((req) => hrService.saveLeaveType(req.body || {}, req.actor, req)));
@@ -49,7 +55,7 @@ meRouter.use(authenticate());
 
 meRouter.get('/profile', ok((req) => hrService.myProfile(req.actor)));
 meRouter.get('/attendance', ok((req) => hrService.myAttendance(req.query, req.actor)));
-// body: { location?: { lat, lng, accuracy } } — GPS from the staff app, optional
+// body: { location?: { lat, lng, accuracy }, biometric?: true, code?: '123456' } — from the staff app
 meRouter.post('/attendance/check-in', ok((req) => hrService.myPunch('in', req.body || {}, req.actor)));
 meRouter.post('/attendance/check-out', ok((req) => hrService.myPunch('out', req.body || {}, req.actor)));
 meRouter.get('/leave', ok((req) => hrService.myLeave(req.actor)));

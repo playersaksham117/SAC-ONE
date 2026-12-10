@@ -186,7 +186,7 @@ function Register({ canEdit }) {
                     <tr key={r.userId} className={isChanged ? 'bg-amber-50/60' : ''}>
                       <td className="px-4 py-2.5">
                         <div className="font-medium text-slate-900">{r.fullName}</div>
-                        <div className="text-xs text-slate-500">{r.roleName}{{ pos: ' · via SAC-POS', erp: ' · self check-in', app: ' · Staff app', leave: ' · leave request' }[r.record?.source] || ''}{r.record?.inLocation && <> · <a className="text-brand-600" target="_blank" rel="noreferrer" title={`Check-in location (±${r.record.inLocation.accuracy ?? '?'} m)`} href={`https://www.google.com/maps?q=${r.record.inLocation.lat},${r.record.inLocation.lng}`}>📍 map</a></>}{r.record?.late ? ' · late' : ''}</div>
+                        <div className="text-xs text-slate-500">{r.roleName}{{ pos: ' · via SAC-POS', erp: ' · self check-in', app: ' · Staff app', leave: ' · leave request', machine: ' · fingerprint machine' }[r.record?.source] || ''}{{ biometric: ' (fingerprint)', code: ' (manager code)', 'biometric+code': ' (fingerprint + code)' }[r.record?.inVerified] || ''}{r.record?.inLocation && <> · <a className="text-brand-600" target="_blank" rel="noreferrer" title={`Check-in location (±${r.record.inLocation.accuracy ?? '?'} m)`} href={`https://www.google.com/maps?q=${r.record.inLocation.lat},${r.record.inLocation.lng}`}>📍 map</a></>}{r.record?.late ? ' · late' : ''}</div>
                       </td>
                       <td className="px-4 py-2.5">
                         {canEdit ? (

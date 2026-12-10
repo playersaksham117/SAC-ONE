@@ -31,6 +31,18 @@ const EMPTY = {
   mode: 'link', userId: '', fullName: '', email: '', password: '', roleId: '', appEmail: '', appPassword: '',
   code: '', designation: '', department: '', joiningDate: '', leavingDate: '', payType: 'monthly', salary: '', overtimeRate: '',
   bankName: '', accountNumber: '', ifsc: '', upiId: '', phone: '', address: '', notes: '', isActive: true,
+  checkinMethod: 'app', machineUserId: '',
+};
+
+const CHECKIN_SHORT = {
+  app: 'App', biometric: 'App + fingerprint', code: 'App + manager code', biometric_code: 'App + fingerprint + code', machine: 'Machine only',
+};
+const CHECKIN_HELP = {
+  app: 'Checks in from the Staff app (or ERP My Work / SAC-POS) with a tap.',
+  biometric: 'The Staff app asks for the phone’s fingerprint or face at check-in and check-out.',
+  code: 'At check-in the Staff app asks for the 6-digit code a manager or admin reads out from this page (it changes every 2 minutes).',
+  biometric_code: 'Fingerprint / face on the phone and the manager’s code at check-in; fingerprint at check-out.',
+  machine: 'Punches only on the fingerprint attendance machine. The Staff app shows attendance but cannot check in.',
 };
 
 function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
@@ -64,7 +76,7 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
       code: form.code || undefined, designation: form.designation, department: form.department, joiningDate: form.joiningDate || null,
       leavingDate: form.leavingDate || null, payType: form.payType, salary: Number(form.salary || 0), overtimeRate: Number(form.overtimeRate || 0),
       bankName: form.bankName, accountNumber: form.accountNumber, ifsc: form.ifsc, upiId: form.upiId, phone: form.phone, address: form.address,
-      notes: form.notes, isActive: form.isActive,
+      notes: form.notes, isActive: form.isActive, checkinMethod: form.checkinMethod || 'app', machineUserId: form.machineUserId || null,
     };
     const noLoginNow = employee && !employee.hasLogin;
     if (noLoginNow) profile.fullName = form.fullName;
@@ -169,6 +181,20 @@ function EmployeeForm({ open, employee, boot, onClose, onSaved }) {
           <Field label={form.payType === 'monthly' ? 'Salary per month (₹)' : 'Wage per day (₹)'}><input type="number" min="0" step="0.01" className={field} value={form.salary} onChange={(e) => set({ salary: e.target.value })} /></Field>
           <Field label="Overtime per hour (₹)"><input type="number" min="0" step="0.01" className={field} value={form.overtimeRate} onChange={(e) => set({ overtimeRate: e.target.value })} /></Field>
         </div>
+        <div className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
+          <Field label="Check-in method" className="sm:col-span-2">
+            <select className={field} value={form.checkinMethod} onChange={(e) => set({ checkinMethod: e.target.value })}>
+              {(boot.checkinMethods || []).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </Field>
+          <Field label={form.checkinMethod === 'machine' ? 'Machine user ID (required)' : 'Machine user ID (optional)'}>
+            <input className={field} inputMode="numeric" placeholder="e.g. 7" required={form.checkinMethod === 'machine'} value={form.machineUserId}
+              onChange={(e) => set({ machineUserId: e.target.value.replace(/[^0-9A-Za-z]/g, '') })} />
+          </Field>
+          <p className="text-xs text-slate-500 sm:col-span-3">
+            {CHECKIN_HELP[form.checkinMethod] || ''} Machine user ID = this person’s user number on the fingerprint machine; when set, their machine punches count whatever the method.
+          </p>
+        </div>
         <div className="grid gap-3 sm:grid-cols-4">
           <Field label="Bank"><input className={field} value={form.bankName} onChange={(e) => set({ bankName: e.target.value })} /></Field>
           <Field label="Account number"><input className={field} inputMode="numeric" value={form.accountNumber} onChange={(e) => set({ accountNumber: e.target.value })} /></Field>
@@ -222,7 +248,7 @@ function Employees({ boot }) {
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-                <tr><th className="px-4 py-2.5">Employee</th><th className="px-4 py-2.5">Designation</th><th className="px-4 py-2.5">Joined</th><th className="px-4 py-2.5 text-right">Pay</th><th className="px-4 py-2.5 text-right">Advance due</th><th className="px-4 py-2.5">Login</th><th className="px-4 py-2.5" /></tr>
+                <tr><th className="px-4 py-2.5">Employee</th><th className="px-4 py-2.5">Designation</th><th className="px-4 py-2.5">Joined</th><th className="px-4 py-2.5 text-right">Pay</th><th className="px-4 py-2.5 text-right">Advance due</th><th className="px-4 py-2.5">Login</th><th className="px-4 py-2.5">Check-in</th><th className="px-4 py-2.5" /></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {list.map((e) => (
@@ -235,6 +261,7 @@ function Employees({ boot }) {
                     <td className="px-4 py-2.5 text-xs">{e.hasLogin
                       ? <><div>{e.email}</div><div className="text-slate-500">{e.roleName}{e.loginActive ? '' : ' · login off'}</div></>
                       : <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600">No login</span>}</td>
+                    <td className="px-4 py-2.5 text-xs"><div>{CHECKIN_SHORT[e.checkinMethod] || 'App'}</div>{e.machineUserId && <div className="text-slate-500">Machine ID {e.machineUserId}</div>}</td>
                     <td className="px-4 py-2.5 text-right">{checkPermission('hr.employees.edit') && <button type="button" className="text-sm font-medium text-brand-600" onClick={() => setEditing(e)}>Edit</button>}</td>
                   </tr>
                 ))}
@@ -642,6 +669,141 @@ function Payroll({ boot }) {
   );
 }
 
+/* ───────────── Check-in code ───────────── */
+
+/** The live check-in code for staff whose method needs it. Hidden until asked, so it is not on screen for everyone. */
+function CheckinCode() {
+  const [shown, setShown] = useState(false);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!shown) return undefined;
+    let timer;
+    const load = () => apiRequest('/api/hr/checkin-code').then((d) => {
+      setData(d);
+      setError('');
+      timer = setTimeout(load, Math.max(1000, Date.parse(d.changesAt) - Date.now() + 500));
+    }).catch((e) => { setError(e.message); timer = setTimeout(load, 10000); });
+    load();
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => { clearTimeout(timer); clearInterval(t); };
+  }, [shown]);
+  const left = data ? Math.max(0, Math.round((Date.parse(data.changesAt) - Date.now()) / 1000)) : 0;
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border border-brand-100 bg-brand-50/60 px-4 py-3">
+      <div>
+        <div className="text-xs font-bold uppercase tracking-wide text-brand-700">Staff check-in code</div>
+        <div className="text-xs text-slate-600">Read it out to staff who check in with a manager code. It changes every 2 minutes.</div>
+      </div>
+      {shown ? (
+        <>
+          <div className="font-mono text-3xl font-bold tracking-[0.3em] text-slate-900" aria-live="polite">{data ? `${data.code.slice(0, 3)} ${data.code.slice(3)}` : '··· ···'}</div>
+          {data && <div className="text-xs text-slate-500">changes in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}{data.employees ? ` · used by ${data.employees} employee${data.employees === 1 ? '' : 's'}` : ''}</div>}
+          <button type="button" className="btn-secondary ml-auto" onClick={() => setShown(false)}>Hide</button>
+        </>
+      ) : <button type="button" className="btn-primary ml-auto" onClick={() => setShown(true)}>Show code</button>}
+      {error && <div className="w-full text-xs text-red-600">{error}</div>}
+    </div>
+  );
+}
+
+/* ───────────── Attendance machines ───────────── */
+
+function Machines() {
+  const { checkPermission } = useAuth();
+  const canEdit = checkPermission('hr.settings.edit');
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState({ serialNumber: '', name: '' });
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const load = useCallback(() => apiRequest('/api/hr/attendance-devices').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  const add = async (serialNumber, name) => {
+    setError('');
+    setMessage('');
+    try {
+      setData(await apiRequest('/api/hr/attendance-devices', { method: 'POST', body: JSON.stringify({ serialNumber, name }) }));
+      setForm({ serialNumber: '', name: '' });
+      setMessage(`Machine ${serialNumber.toUpperCase()} added. Its punches will come in within a minute.`);
+    } catch (e) { setError(e.message); }
+  };
+  const toggle = async (d) => {
+    setError('');
+    try { setData(await apiRequest(`/api/hr/attendance-devices/${d.id}/active`, { method: 'POST', body: JSON.stringify({ active: !d.isActive }) })); } catch (e) { setError(e.message); }
+  };
+  const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+  const online = (iso) => iso && Date.now() - Date.parse(iso) < 5 * 60000;
+  if (!data) return error ? <Alert message={error} /> : <LoadingState />;
+  const address = data.server.addresses[0] || 'this PC’s IP address';
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <div className="space-y-4">
+        <Alert message={error} />
+        <Alert type="success" message={message} />
+        <SectionCard title="Machines">
+          {!data.devices.length ? <p className="text-sm text-slate-500">No machine added yet.</p> : (
+            <div className="space-y-2">
+              {data.devices.map((d) => (
+                <div key={d.id} className={`flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-3 py-2 text-sm ${d.isActive ? '' : 'opacity-60'}`}>
+                  <span className={`h-2.5 w-2.5 rounded-full ${d.isActive && online(d.lastSeenAt) ? 'bg-emerald-500' : 'bg-slate-300'}`} title={online(d.lastSeenAt) ? 'Online' : 'Not heard from in 5 minutes'} />
+                  <div className="flex-1">
+                    <div className="font-medium">{d.name} <span className="font-mono text-xs text-slate-500">{d.serialNumber}</span></div>
+                    <div className="text-xs text-slate-500">Last heard {when(d.lastSeenAt)}{d.lastIp ? ` from ${d.lastIp}` : ''} · {d.punches} punches{d.lastPunchAt ? `, last ${when(d.lastPunchAt)}` : ''}</div>
+                  </div>
+                  {canEdit && <button type="button" className="text-xs text-slate-500" onClick={() => toggle(d)}>{d.isActive ? 'Remove' : 'Add back'}</button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {canEdit && (
+            <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add(form.serialNumber, form.name); }}>
+              <Field label="Serial number" className="flex-1"><input className={field} required value={form.serialNumber} onChange={(e) => setForm({ ...form, serialNumber: e.target.value.toUpperCase().trim() })} /></Field>
+              <Field label="Name / place" className="flex-1"><input className={field} placeholder="e.g. Godown gate" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+              <button type="submit" className="btn-primary">Add machine</button>
+            </form>
+          )}
+        </SectionCard>
+        {data.waiting.length > 0 && (
+          <SectionCard title="Machines trying to connect">
+            <p className="mb-2 text-xs text-slate-500">These machines reached SACONE but are not added, so their punches are not taken yet (they keep them and send again).</p>
+            {data.waiting.map((w) => (
+              <div key={w.serialNumber} className="flex items-center gap-3 py-1 text-sm">
+                <span className="flex-1 font-mono">{w.serialNumber}</span>
+                <span className="text-xs text-slate-500">{w.lastIp} · {when(w.lastSeenAt)}</span>
+                {canEdit && <button type="button" className="btn-secondary !py-1" onClick={() => add(w.serialNumber, 'Attendance machine')}>Add</button>}
+              </div>
+            ))}
+          </SectionCard>
+        )}
+        {data.unmatched.length > 0 && (
+          <SectionCard title="Machine user IDs not given to an employee">
+            <p className="mb-2 text-xs text-slate-500">Edit the employee and enter this number as their Machine user ID; their earlier punches are then counted too.</p>
+            {data.unmatched.map((u) => (
+              <div key={u.machineUserId} className="flex items-center gap-3 py-1 text-sm">
+                <span className="w-16 font-mono font-semibold">{u.machineUserId}</span>
+                <span className="flex-1 text-xs text-slate-500">{u.punches} punch{u.punches === 1 ? '' : 'es'} · last {when(u.lastPunchAt)}</span>
+              </div>
+            ))}
+          </SectionCard>
+        )}
+      </div>
+      <SectionCard title="Connect a fingerprint machine">
+        <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">
+          <li>Works with ZKTeco, eSSL and other ZK-based machines that have <b>ADMS</b> / <b>Cloud server</b> / <b>Push</b> in their communication menu.</li>
+          <li>Connect the machine to the same network (LAN cable or Wi-Fi) as this SACONE PC.</li>
+          <li>On the machine: <b>Menu → Comm. → Cloud Server Setting</b> (or ADMS). Server address <b className="font-mono">{address}</b>, server port <b className="font-mono">{data.server.port}</b>, HTTPS / proxy off.
+            {data.server.addresses.length > 1 && <span className="text-xs text-slate-500"> (this PC also has {data.server.addresses.slice(1).join(', ')})</span>}</li>
+          <li>Set the machine’s date and time to India time.</li>
+          <li>Add the machine here with its serial number (Menu → System info → Device info), or press <b>Add</b> when it shows under “Machines trying to connect”.</li>
+          <li>Enrol each person’s finger on the machine with a user number, and enter that number as the employee’s <b>Machine user ID</b>.</li>
+        </ol>
+        <p className="mt-3 text-xs text-slate-500">The first punch of the day is the check-in, the last one the check-out. Days you correct by hand in the attendance register are not changed by the machine. Keep this PC’s IP address fixed (reserve it in the router) so the machine always finds it.</p>
+      </SectionCard>
+    </div>
+  );
+}
+
 /* ───────────── Settings ───────────── */
 
 function Settings({ boot, onChanged }) {
@@ -718,6 +880,7 @@ export default function EmployeesPage() {
     checkPermission('hr.leave.view') && { id: 'leave', label: 'Leave requests' },
     checkPermission('hr.advances.view') && { id: 'advances', label: 'Advances' },
     checkPermission('hr.payroll.view') && { id: 'payroll', label: 'Payroll' },
+    checkPermission('hr.settings.view') && { id: 'machines', label: 'Attendance machines' },
     checkPermission('hr.settings.view') && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
   const [picked, setTab] = useState(null);
@@ -727,6 +890,7 @@ export default function EmployeesPage() {
   return (
     <>
       <PageHeader title="Employees & Payroll" description="Employee profiles linked to ERP logins, leave approvals, salary advances and the monthly payroll from attendance (wages and advances; no PF / ESI / TDS)." />
+      {checkPermission('attendance.register.edit') && <CheckinCode />}
       <div className="mb-5"><ModuleTabs active={tab} onChange={setTab} tabs={tabs} /></div>
       <Alert message={error} />
       {!boot ? (!error && <LoadingState />) : (
@@ -735,6 +899,7 @@ export default function EmployeesPage() {
           {tab === 'leave' && <Leave />}
           {tab === 'advances' && <Advances boot={boot} />}
           {tab === 'payroll' && <Payroll boot={boot} />}
+          {tab === 'machines' && <Machines />}
           {tab === 'settings' && <Settings boot={boot} onChanged={loadBoot} />}
         </>
       )}

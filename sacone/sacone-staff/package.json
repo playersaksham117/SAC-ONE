@@ -16,6 +16,7 @@
     "expo-build-properties": "57.0.22",
     "expo-constants": "57.0.22",
     "expo-linking": "57.0.13",
+    "expo-local-authentication": "~57.0.3",
     "expo-location": "~57.0.24",
     "expo-print": "57.0.2",
     "expo-router": "57.0.29",

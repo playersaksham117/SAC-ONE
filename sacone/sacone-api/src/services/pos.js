@@ -302,7 +302,8 @@ export class SettingsService {
   list(actor) {
     authService.checkPermission(actor.permissions, 'core.system_settings.view');
     // Images are large; they come from GET /api/settings/invoice instead.
-    return settingsRepo.getAll().filter((s) => !IMAGE_SETTING_KEYS.has(s.key));
+    // Secrets (e.g. the attendance check-in code key) never leave the server.
+    return settingsRepo.getAll().filter((s) => !IMAGE_SETTING_KEYS.has(s.key) && !s.key.endsWith('_secret'));
   }
 
   /** Upload / remove the firm's signature and stamp, and switch printing them on bills. */
@@ -344,6 +345,7 @@ export class SettingsService {
   update(key, value, actor, req) {
     authService.checkPermission(actor.permissions, 'core.system_settings.edit');
     if (IMAGE_SETTING_KEYS.has(key)) throw new AppError('Upload the signature or stamp from Settings → Signature & stamp', 400);
+    if (String(key).endsWith('_secret')) throw new AppError('This setting cannot be changed here', 400);
     const updated = settingsRepo.upsert(key, value, null, actor.user.id);
     auditRepo.create({
       userId: actor.user.id,
