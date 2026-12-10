@@ -5,6 +5,9 @@ import { LAYOUTS, PDF_SIZES, PRINT_SIZES, printHtml } from '../../lib/bill-docum
 import { downloadCsv, toCsv } from '../../lib/csv';
 import { Alert, LoadingState, Modal } from '../ui';
 import ShareSection from './ShareSection';
+import { downloadBlob, renderPdf, shareFileName } from '../../lib/document-share';
+
+const titleCase = (s) => String(s || '').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\s+/g, '');
 
 /** Per-browser remembered choice (paper size), guarded because storage can be unavailable. */
 function useStoredChoice(key, fallback, allowed) {
@@ -73,7 +76,8 @@ function withBillInfo(info) {
 }
 
 /**
- * Print (58mm / 80mm / A5 / A4), Save PDF (A5 / A4) and line-item CSV for one document.
+ * Print (58mm / 80mm / A5 / A4), Save PDF (A5 / A4: downloads the file, named by the document
+ * number) and line-item CSV for one document.
  *   load(): Promise<{ summary: [[label, value]], html: (size, layout) => string, items: [], csvName, defaultLayout?, share? }>
  *   share: { number, amount, links? } adds the Share invoice section (see ShareSection).
  * A5 / A4 come in two layouts: 1 · GST classic (boxed tax-invoice grid) and 2 · Modern.
@@ -87,6 +91,21 @@ export default function DocumentDialog({ title, load, onClose, documentLabel = '
   const [layoutChoice, setLayout] = useStoredChoice('sacone.invoiceLayout', '', LAYOUTS.map((l) => l.value));
   const layout = layoutChoice || doc?.defaultLayout || 'classic';
   const html = (size) => doc.html(size, layout);
+  const [saving, setSaving] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  // "Invoice-SE-0123-26-27.pdf", "Quotation-…", "CreditNote-…", "PurchaseBill-…"
+  const pdfName = () => shareFileName(doc.share?.number || doc.csvName, (doc.share?.label || titleCase(documentLabel)).replace(/\s+/g, ''));
+  const savePdf = async () => {
+    setSaving(true);
+    setPdfError('');
+    try {
+      downloadBlob(await renderPdf(html(pdfSize), pdfSize), pdfName());
+    } catch (e) {
+      setPdfError(e.message || 'Could not make the PDF');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -165,9 +184,10 @@ export default function DocumentDialog({ title, load, onClose, documentLabel = '
                   </button>
                 ))}
               </div>
-              <button type="button" className="btn-secondary" onClick={() => printHtml(html(pdfSize))}>📄 Save PDF</button>
+              <button type="button" className="btn-secondary" onClick={savePdf} disabled={saving}>{saving ? 'Preparing PDF…' : '📄 Save PDF'}</button>
             </div>
-            <p className="mt-2 text-xs text-slate-500">In the dialog that opens, pick <b>Save as PDF</b> as the destination.</p>
+            <p className="mt-2 text-xs text-slate-500">Downloads <b>{pdfName()}</b></p>
+            {pdfError && <p className="mt-1 text-xs text-red-600">{pdfError}</p>}
           </section>
 
           {doc.share && <ShareSection pdf={() => ({ html: html(pdfSize), size: pdfSize })} share={doc.share} />}

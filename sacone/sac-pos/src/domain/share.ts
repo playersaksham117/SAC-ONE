@@ -27,8 +27,8 @@ export function shareFileName(documentNumber: string, prefix = 'Invoice'): strin
  * Short, non-sensitive caption: document number, amount and a thank-you.
  * Never includes customer details, links, tokens or server addresses.
  */
-export function invoiceShareMessage(documentNumber: string, amount: number): string {
-  return `Invoice ${cleanText(documentNumber, 40)} | Amount ${formatMoney(amount)} | Thank you for your business.`;
+export function invoiceShareMessage(documentNumber: string, amount: number, label = 'Invoice'): string {
+  return `${label} ${cleanText(documentNumber, 40)} | Amount ${formatMoney(amount)} | Thank you for your business.`;
 }
 
 export function isExpiredShareFile(modifiedAtMs: number | null | undefined, nowMs = Date.now(), ttlMs = SHARE_FILE_TTL_MS): boolean {

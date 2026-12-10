@@ -9,6 +9,7 @@ import { formatMoney, formatQty } from '../domain/money';
 import { invoiceShareMessage, shareFileName } from '../domain/share';
 import type { Quotation, Sale } from '../domain/types';
 import { DocumentShareService } from '../services/documentShare';
+import { downloadBlob, renderPdf } from './webPdf';
 import { signStampImages } from '../store/signStamp';
 import { lineNote, quoteNote } from '../domain/warranty';
 import { printDocument } from './printDocument';
@@ -582,16 +583,26 @@ export async function printBill(html: string, size: PaperSize) {
 }
 
 /** Open the PDF in the system viewer (Save as PDF / Save to Files). On web: browser "Save as PDF". */
-export async function savePdf(html: string, size: PdfSize, number: string) {
-  if (Platform.OS === 'web') return printDocument({ html, ...PAGE[size] });
-  return Print.printAsync({ uri: await DocumentShareService.createPdf(html, PAGE[size], shareFileName(number)) });
+/**
+ * Save PDF: the file itself, named by the document number ("Invoice-SE-0123-26-27.pdf",
+ * "Quotation-QT-0042.pdf"). Web: drawn in the browser and downloaded. Phone: saved to a folder
+ * the user picks (Android) or through the share sheet's Save to Files (iOS).
+ * Returns a short "saved to …" note, or null.
+ */
+export async function savePdf(html: string, size: PdfSize, number: string, label = 'Invoice'): Promise<string | null> {
+  const fileName = shareFileName(number, label);
+  if (Platform.OS === 'web') {
+    downloadBlob(await renderPdf(html, size), fileName);
+    return null;
+  }
+  return DocumentShareService.savePdfToDevice(html, PAGE[size], fileName);
 }
 
-/** Share the invoice PDF through the OS share sheet; the user picks the app and recipient. */
-export function shareInvoice(html: string, size: PdfSize, sale: Sale, deviceCode?: string) {
+/** Share the invoice (or quotation) PDF through the OS share sheet; the user picks the app and recipient. */
+export function shareInvoice(html: string, size: PdfSize, sale: Sale, deviceCode?: string, label = 'Invoice') {
   const number = billNumber(sale, deviceCode);
-  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(number), {
-    title: `Share invoice ${number}`,
-    message: invoiceShareMessage(number, sale.totals.grandTotal),
+  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(number, label), {
+    title: `Share ${label.toLowerCase()} ${number}`,
+    message: invoiceShareMessage(number, sale.totals.grandTotal, label),
   });
 }

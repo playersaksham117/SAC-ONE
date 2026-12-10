@@ -47,7 +47,7 @@ export default function QuotationDetail() {
   const share = async () => {
     if (!useSession.getState().currentUserId) { notify('Share quotation', 'Unlock SAC-POS with your PIN first.'); return; }
     setSharing(true);
-    try { await shareInvoice(html(pdfSize), pdfSize, doc, info?.device.code); } catch (e) { notify('Share quotation', (e as Error).message); } finally { setSharing(false); }
+    try { await shareInvoice(html(pdfSize), pdfSize, doc, info?.device.code, 'Quotation'); } catch (e) { notify('Share quotation', (e as Error).message); } finally { setSharing(false); }
   };
   const convert = async () => {
     if (useCart.getState().lines.length && !(await confirm('Replace cart?', 'The current cart will be replaced by this quotation.', 'Replace'))) return;
@@ -81,7 +81,7 @@ export default function QuotationDetail() {
           <Text style={{ color: colors.textMuted, fontSize: font.xs, fontWeight: '700', marginBottom: 6 }}>PDF</Text>
           <Segmented value={pdfSize} options={PDF_SIZES} onChange={setPdfSize} />
           <Button title="Share quotation" icon="share-social-outline" style={{ marginTop: space.sm }} loading={sharing} onPress={share} />
-          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(() => savePdf(html(pdfSize), pdfSize, number))} />
+          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(async () => { const where = await savePdf(html(pdfSize), pdfSize, number, 'Quotation'); if (where) notify('PDF saved', where); })} />
         </Card>
 
         <SectionTitle right={quote.origin ? null : <DocSyncBadge doc={quote} />}>Quotation {quote.number}</SectionTitle>

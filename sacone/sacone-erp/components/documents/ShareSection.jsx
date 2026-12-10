@@ -54,12 +54,11 @@ export default function ShareSection({ pdf, share }) {
       setNote('PDF ready. Tap “Open share sheet” to choose an app.');
     } else {
       setReady(null);
-      if (result === 'unsupported') setNote('This browser can’t share files. Use Download PDF, Copy link or WhatsApp below.');
+      if (result === 'unsupported') setNote('This browser can’t share files. Use Save PDF above, Copy link or WhatsApp below.');
     }
   };
 
   const shareNative = () => run('share', async () => openSheet(ready || await makePdf()));
-  const download = () => run('download', async () => DocumentShareService.downloadBlob(await makePdf(), fileName));
 
   const copyLink = () => run('link', async () => {
     const created = link || await share.links.create();
@@ -93,9 +92,6 @@ export default function ShareSection({ pdf, share }) {
         <button type="button" className="btn-primary" onClick={shareNative} disabled={Boolean(busy)}>
           {busy === 'share' ? 'Preparing PDF…' : ready ? '↗ Open share sheet' : `↗ Share ${lower}`}
         </button>
-        <button type="button" className="btn-secondary" onClick={download} disabled={Boolean(busy)}>
-          {busy === 'download' ? 'Preparing…' : '⬇ Download PDF'}
-        </button>
         {share.links && (
           <button
             type="button"
@@ -114,7 +110,7 @@ export default function ShareSection({ pdf, share }) {
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
       {note && <p className="mt-2 text-xs text-slate-600">{note}</p>}
       <p className="mt-2 text-xs text-slate-500">
-        WhatsApp message opens WhatsApp with the {lower} number and amount{link ? ' and the link' : ''} filled in; attach the downloaded PDF if needed.
+        WhatsApp message opens WhatsApp with the {lower} number and amount{link ? ' and the link' : ''} filled in; attach the PDF from Save PDF if needed.
         {share.links && !linksOn && linkInfo && ' Links need the server’s public https address (PUBLIC_DOCUMENT_BASE_URL).'}
       </p>
       {linksOn && linkInfo.activeLinks > 0 && (

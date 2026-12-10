@@ -145,7 +145,7 @@ export default function SaleDetail() {
               testID="whatsapp-text"
             />
           ) : null}
-          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(() => savePdf(html(pdfSize), pdfSize, number))} />
+          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(async () => { const where = await savePdf(html(pdfSize), pdfSize, number); if (where) notify('PDF saved', where); })} />
           {captionCopied ? (
             <Text style={{ color: colors.textMuted, fontSize: font.xs, marginTop: space.xs }}>
               Caption copied. Paste it in the chat if you want to add it to the PDF.
