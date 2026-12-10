@@ -2,7 +2,7 @@ import { config } from './config/index.js';
 import { createApp } from './app.js';
 import { closeMongo } from './database/mongo.js';
 import { closeDatabase } from './database/connection.js';
-import { appUpdateService } from './services/app-updates.js';
+import { appUpdateService, staffAppUpdateService } from './services/app-updates.js';
 import { startMaintenance } from './database/maintenance.js';
 import { repos } from './repositories/index.js';
 
@@ -10,6 +10,7 @@ const app = createApp();
 
 const server = app.listen(config.port, config.host, () => {
   appUpdateService.start();
+  staffAppUpdateService.start();
   if (config.databaseDriver === 'sqlite') {
     startMaintenance();
     try {

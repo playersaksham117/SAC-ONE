@@ -197,3 +197,24 @@ test('the check-in code secret is not in the settings list', async () => {
   const keys = (Array.isArray(all) ? all : all.settings || []).map((s) => s.key);
   assert.ok(!keys.some((k) => k.endsWith('_secret')));
 });
+
+test('Staff app updates: public version + APK routes, ERP status for HR only', async () => {
+  const pub = await fetch(`${base}/api/app/staff`).then((r) => r.json());
+  assert.equal(pub.success, true);
+  assert.ok('latest' in pub.data, 'says which version (none on a fresh server)');
+  assert.equal((await fetch(`${base}/api/app/sacone-staff.apk`)).status, 404, 'no APK yet');
+  const st = await must('GET', '/api/hr/staff-app', { token: t.manager });
+  assert.equal(st.latest, null);
+  assert.ok(Array.isArray(st.server.addresses));
+  const { token } = await employee('nostatus@example.invalid', 'No Status');
+  assert.equal((await call('GET', '/api/hr/staff-app', { token })).status, 403);
+  assert.equal((await call('POST', '/api/hr/staff-app/check', { token })).status, 403);
+  const { pickNewest } = await import('../src/services/app-updates.js');
+  const releases = [
+    { tag_name: 'sac-pos-v1.1.27-b6500', published_at: '2026-12-10', assets: [{ name: 'sac-pos.apk' }, { name: 'sac-pos.json' }] },
+    { tag_name: 'sacone-staff-v1.0.0-b4', published_at: '2026-12-09', assets: [{ name: 'sacone-staff.apk' }] },
+    { tag_name: 'sacone-staff-v1.1.0-b5', published_at: '2026-12-10', assets: [{ name: 'sacone-staff.apk' }, { name: 'sacone-staff.json' }] },
+  ];
+  assert.equal(pickNewest(releases).release.tag_name, 'sac-pos-v1.1.27-b6500');
+  assert.equal(pickNewest(releases, 'sacone-staff').release.tag_name, 'sacone-staff-v1.1.0-b5');
+});

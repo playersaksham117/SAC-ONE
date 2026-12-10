@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { hrService } from '../services/hr.js';
-import { attendanceDeviceService } from '../services/attendance-devices.js';
+import { attendanceDeviceService, serverInfo } from '../services/attendance-devices.js';
+import { staffAppUpdateService } from '../services/app-updates.js';
 
 const ok = (fn, status = 200) => asyncHandler(async (req, res) => sendSuccess(res, fn(req), status));
 
@@ -21,6 +22,9 @@ hrRouter.get('/employees/:id', ok((req) => hrService.getEmployee(req.params.id, 
 hrRouter.post('/employees/:id/app-login', ok((req) => hrService.giveAppLogin(req.params.id, req.body || {}, req.actor, req)));
 hrRouter.put('/employees/:id', ok((req) => hrService.updateEmployee(req.params.id, req.body || {}, req.actor, req)));
 
+// the Staff app release this server offers (ERP card with the install QR), and "check now"
+hrRouter.get('/staff-app', ok((req) => ({ ...staffAppUpdateService.status(req.actor), server: serverInfo() })));
+hrRouter.post('/staff-app/check', asyncHandler(async (req, res) => sendSuccess(res, { ...(await staffAppUpdateService.checkNow(req.actor)), server: serverInfo() })));
 hrRouter.get('/checkin-code', ok((req) => hrService.checkinCode(req.actor)));
 hrRouter.get('/attendance-devices', ok((req) => attendanceDeviceService.list(req.actor)));
 hrRouter.post('/attendance-devices', ok((req) => attendanceDeviceService.add(req.body || {}, req.actor), 201));

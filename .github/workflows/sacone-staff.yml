@@ -3,7 +3,9 @@
 # CI  — typecheck on every change.
 # CD  — only when run by hand (Actions → SACONE Staff app → Run workflow): builds the Android APK
 #       with Gradle (no Expo account / EAS), signs it with the release key, and publishes a GitHub
-#       release "sacone-staff-v<version>-b<build>" with sacone-staff.apk. The tag prefix differs from
+#       release "sacone-staff-v<version>-b<build>" with sacone-staff.apk + sacone-staff.json. Each shop's
+#       SACONE server copies it within 30 minutes and the Staff app offers "Update" in one tap.
+#       The tag prefix differs from
 #       SAC-POS ("sac-pos-v"), so the SAC-POS update checker never offers this APK to shop phones.
 #
 # Signing: the three repository secrets STAFF_KEYSTORE_BASE64, STAFF_KEYSTORE_PASSWORD, STAFF_KEY_ALIAS
@@ -128,8 +130,16 @@ jobs:
         id: meta
         run: |
           VERSION=$(node -p "require('./app.json').expo.version")
+          CODE="$STAFF_VERSION_CODE"
+          SHA=$(sha256sum sacone-staff.apk | cut -d' ' -f1)
+          SIZE=$(stat -c%s sacone-staff.apk)
           git log -1 --pretty=%B | head -c 1500 > notes.txt
-          echo "SHA-256: $(sha256sum sacone-staff.apk | cut -d' ' -f1)" >> notes.txt
+          # sacone-staff.json: what each shop's SACONE server reads to offer the in-app update
+          jq -n --arg v "$VERSION" --argjson c "$CODE" --arg sha "$SHA" --argjson size "$SIZE" \
+                --rawfile notes notes.txt --arg commit "$GITHUB_SHA" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                '{versionName:$v, versionCode:$c, sha256:$sha, size:$size, notes:$notes, commit:$commit, publishedAt:$at}' > sacone-staff.json
+          cat sacone-staff.json
+          echo "SHA-256: $SHA" >> notes.txt
           echo "tag=sacone-staff-v${VERSION}-b${STAFF_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "title=SACONE Staff ${VERSION} (build ${STAFF_VERSION_CODE})" >> "$GITHUB_OUTPUT"
 
@@ -138,7 +148,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ steps.meta.outputs.tag }}" sacone-staff.apk \
+          gh release create "${{ steps.meta.outputs.tag }}" sacone-staff.apk sacone-staff.json \
             --target "$GITHUB_SHA" \
             --title "${{ steps.meta.outputs.title }}" \
             --notes-file notes.txt

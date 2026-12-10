@@ -44,7 +44,7 @@ function serialToFirm(serial) {
 const forgetSerials = () => { serialCache = { at: 0, map: new Map() }; };
 
 /** This PC's local-network IPv4 addresses: what to type into the machine's server address. */
-function lanAddresses() {
+export function lanAddresses() {
   // Virtual adapters (VMware, VirtualBox, Hyper-V / WSL, VPNs) last: a machine on the shop network cannot reach them.
   const virtual = /vmware|virtualbox|vbox|vethernet|hyper-v|wsl|docker|tailscale|zerotier|vpn|loopback/i;
   const out = [];
@@ -54,6 +54,11 @@ function lanAddresses() {
     }
   }
   return out.sort((x, y) => x.rank - y.rank).map((a) => a.address);
+}
+
+/** Where phones and machines on the shop network reach this server. */
+export function serverInfo() {
+  return { addresses: lanAddresses(), port: Number(config.port) || 4000 };
 }
 
 function mapDevice(r) {
@@ -89,7 +94,7 @@ export class AttendanceDeviceService {
     const waiting = [...unknown.entries()]
       .filter(([serial, v]) => !known.has(serial) && Date.now() - v.lastSeen < 24 * 3600 * 1000)
       .map(([serialNumber, v]) => ({ serialNumber, lastIp: v.ip, lastSeenAt: new Date(v.lastSeen).toISOString() }));
-    return { devices, unmatched, waiting, server: { addresses: lanAddresses(), port: Number(config.port) || 4000 } };
+    return { devices, unmatched, waiting, server: serverInfo() };
   }
 
   add(data, actor) {

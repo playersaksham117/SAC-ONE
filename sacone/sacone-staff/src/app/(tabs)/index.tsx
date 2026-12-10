@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import type { AttendanceRecord, MyAttendance, Profile } from '../../lib/api';
 import { dateLabel, hours, inr, time12 } from '../../lib/format';
+import { formatSize, useAppUpdate } from '../../lib/appUpdate';
 import { confirmBiometric } from '../../lib/biometric';
 import { currentPosition } from '../../lib/location';
 import { can, useSession } from '../../lib/session';
@@ -22,7 +23,8 @@ const mapLink = (p: { lat: number; lng: number }) => `https://www.google.com/map
 
 /** Today: check in / out with the phone's location, and my profile. */
 export default function Today() {
-  const { api, info, logout, firms } = useSession();
+  const { api, info, logout, firms, baseUrl } = useSession();
+  const update = useAppUpdate(baseUrl);
   const [att, setAtt] = useState<MyAttendance | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState('');
@@ -79,6 +81,21 @@ export default function Today() {
       onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}
     >
       <Message text={error} />
+      {update.available ? (
+        <Card style={{ backgroundColor: colors.blueSoft, borderColor: colors.blueSoft }}>
+          <Text style={s.h2}>New version {update.available.versionName} (build {update.available.versionCode})</Text>
+          <Text style={[s.muted, { marginBottom: 10 }]}>
+            {formatSize(update.available.size)} · you have {update.installed.name} (build {update.installed.code}). Downloads from the shop server.
+          </Text>
+          <Button
+            label={update.phase === 'downloading' ? `Downloading… ${Math.round(update.progress * 100)}%` : update.phase === 'installing' ? 'Opening installer…' : 'Update now'}
+            busy={update.phase === 'downloading' || update.phase === 'installing'}
+            onPress={update.install}
+          />
+          <Message text={update.error} />
+          <Text style={[s.muted, { marginTop: 6, fontSize: 12 }]}>If Android asks, allow “Install unknown apps” for SACONE Staff, then tap Install.</Text>
+        </Card>
+      ) : null}
       {!att ? <Loading /> : (
         <Card style={{ alignItems: 'center', paddingVertical: 20 }}>
           <Text style={s.muted}>{dateLabel(att.date)}</Text>
@@ -136,6 +153,12 @@ export default function Today() {
         <View style={{ flex: 1 }}><Button label="Sign out" tone="danger" onPress={async () => { await logout(); router.replace('/'); }} /></View>
       </View>
       <Text style={[s.muted, { textAlign: 'center' }]}>{info?.user.email} · {info?.user.roleName}</Text>
+      <Pressable onPress={() => update.check(true)}>
+        <Text style={[s.muted, { textAlign: 'center', fontSize: 12 }]}>
+          SACONE Staff {update.installed.name} (build {update.installed.code}) · {update.phase === 'checking' ? 'checking…' : update.available ? 'update available' : update.latest ? 'up to date · tap to check again' : 'tap to check for updates'}
+        </Text>
+      </Pressable>
+      {!update.available && update.error ? <Message text={update.error} /> : null}
     </Screen>
   );
 }

@@ -13,8 +13,10 @@
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.31",
+    "expo-application": "~57.0.3",
     "expo-build-properties": "57.0.22",
     "expo-constants": "57.0.22",
+    "expo-intent-launcher": "~57.0.1",
     "expo-linking": "57.0.13",
     "expo-local-authentication": "~57.0.3",
     "expo-location": "~57.0.24",
