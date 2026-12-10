@@ -672,7 +672,7 @@ function Payroll({ boot }) {
 
 /* ───────────── Staff app: install + updates ───────────── */
 
-function InstallQr({ link }) {
+function InstallQr({ link, size = 160, alt = 'QR code to install the SACONE Staff app' }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -682,9 +682,9 @@ function InstallQr({ link }) {
       .catch(() => undefined);
     return () => { alive = false; };
   }, [link]);
-  if (!src) return <div className="h-[160px] w-[160px] animate-pulse rounded-xl bg-slate-100" />;
+  if (!src) return <div className="animate-pulse rounded-xl bg-slate-100" style={{ width: size, height: size }} />;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="QR code to install the SACONE Staff app" width={160} height={160} className="rounded-xl bg-white p-2 ring-1 ring-slate-200" />;
+  return <img src={src} alt={alt} width={size} height={size} className="rounded-xl bg-white p-2 ring-1 ring-slate-200" />;
 }
 
 /**
@@ -766,12 +766,13 @@ function CheckinCode() {
     <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border border-brand-100 bg-brand-50/60 px-4 py-3">
       <div>
         <div className="text-xs font-bold uppercase tracking-wide text-brand-700">Staff check-in code</div>
-        <div className="text-xs text-slate-600">Read it out to staff who check in with a manager code. It changes every 2 minutes.</div>
+        <div className="text-xs text-slate-600">Read it out, or let staff scan the QR (Staff app → Scan check-in QR, or the phone camera). It changes every 2 minutes.</div>
       </div>
       {shown ? (
         <>
           <div className="font-mono text-3xl font-bold tracking-[0.3em] text-slate-900" aria-live="polite">{data ? `${data.code.slice(0, 3)} ${data.code.slice(3)}` : '··· ···'}</div>
           {data && <div className="text-xs text-slate-500">changes in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}{data.employees ? ` · used by ${data.employees} employee${data.employees === 1 ? '' : 's'}` : ''}</div>}
+          {data && <InstallQr link={`saconestaff://checkin?code=${data.code}`} size={150} alt="Staff check-in QR code" />}
           <button type="button" className="btn-secondary ml-auto" onClick={() => setShown(false)}>Hide</button>
         </>
       ) : <button type="button" className="btn-primary ml-auto" onClick={() => setShown(true)}>Show code</button>}

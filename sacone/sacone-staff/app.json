@@ -42,6 +42,13 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "SACONE Staff uses the camera to scan the check-in QR your manager shows.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-local-authentication",
         {
           "faceIDPermission": "SACONE Staff uses Face ID to confirm it is you when you check in or out."

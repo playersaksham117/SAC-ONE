@@ -14,6 +14,8 @@ export default function RootLayout() {
           <Stack.Screen name="server" />
           <Stack.Screen name="login" />
           <Stack.Screen name="firm" />
+          <Stack.Screen name="scan-checkin" />
+          <Stack.Screen name="checkin" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="payslip/[id]" options={{ headerShown: true, title: 'Payslip' }} />
         </Stack>

@@ -5,6 +5,7 @@ import type { AttendanceRecord, MyAttendance, Profile } from '../../lib/api';
 import { dateLabel, hours, inr, time12 } from '../../lib/format';
 import { formatSize, useAppUpdate } from '../../lib/appUpdate';
 import { confirmBiometric } from '../../lib/biometric';
+import { takePendingCode } from '../../lib/checkinQr';
 import { currentPosition } from '../../lib/location';
 import { can, useSession } from '../../lib/session';
 import { Button, Card, Field, Loading, Message, Pill, Row, Screen, s } from '../../ui/kit';
@@ -51,18 +52,19 @@ export default function Today() {
   const needsBiometric = method === 'biometric' || method === 'biometric_code';
   const needsCode = method === 'code' || method === 'biometric_code';
 
-  const punch = async (action: 'check-in' | 'check-out') => {
+  const punch = async (action: 'check-in' | 'check-out', scanned?: string) => {
     setBusy(true);
     setError('');
     setNote('');
     try {
       const withCode = action === 'check-in' && needsCode;
-      if (withCode && !/^\d{6}$/.test(code)) throw new Error('Enter the 6-digit check-in code from your manager.');
+      const useCode = scanned ?? code;
+      if (withCode && !/^\d{6}$/.test(useCode)) throw new Error('Enter the 6-digit check-in code from your manager, or scan its QR.');
       if (needsBiometric) await confirmBiometric(action === 'check-in' ? 'check in' : 'check out');
       const where = await currentPosition();
       const rec = await api<AttendanceRecord>(`/api/me/attendance/${action}`, {
         method: 'POST',
-        body: { location: where.point, ...(needsBiometric ? { biometric: true } : {}), ...(withCode ? { code } : {}) },
+        body: { location: where.point, ...(needsBiometric ? { biometric: true } : {}), ...(withCode ? { code: useCode } : {}) },
       });
       setCode('');
       setNote(where.note ?? (where.point ? `Location recorded (±${Math.round(where.point.accuracy ?? 0)} m).` : ''));
@@ -72,6 +74,15 @@ export default function Today() {
   };
 
   const canPunch = can(info, 'attendance.self.create');
+
+  // Back from "Scan QR" (or opened from the QR with the phone camera): check in with the scanned code.
+  const notCheckedIn = Boolean(att && profile && !today?.checkIn);
+  useFocusEffect(useCallback(() => {
+    if (!notCheckedIn || !needsCode || busy) return;
+    const scanned = takePendingCode();
+    if (scanned) { setCode(scanned); punch('check-in', scanned); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notCheckedIn, needsCode]));
   const emp = profile?.employee;
   return (
     <Screen
@@ -114,8 +125,11 @@ export default function Today() {
                 ? (
                   <View style={{ gap: 10 }}>
                     {needsCode ? (
-                      <Field label="Check-in code from your manager" value={code} keyboardType="number-pad" maxLength={6} placeholder="6 digits"
-                        onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} />
+                      <>
+                        <Button label="📷 Scan check-in QR" tone="light" disabled={busy} onPress={() => router.push('/scan-checkin')} />
+                        <Field label="…or type the code from your manager" value={code} keyboardType="number-pad" maxLength={6} placeholder="6 digits"
+                          onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} />
+                      </>
                     ) : null}
                     <Button label={needsBiometric ? 'Check in with fingerprint' : 'Check in'} tone="green" busy={busy}
                       disabled={needsCode && code.length !== 6} onPress={() => punch('check-in')} />
