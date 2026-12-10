@@ -9,6 +9,7 @@ import { downloadPayslip, downloadPayslips, payslipPath, printPayslip } from '..
 import PageHeader, { Alert, LoadingState, Modal } from '../../../../components/ui';
 import { EmptyPanel, ModuleTabs, SectionCard, StatCard, StatusPill, Toolbar } from '../../../../components/module-ui';
 import { MonthPicker, istMonth, monthLabel } from '../../../../components/attendance/attendance-shared';
+import QrImage from '../../../../components/QrImage';
 
 const istDay = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 const fmtDate = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -232,7 +233,6 @@ function Employees({ boot }) {
 
   return (
     <div className="space-y-4">
-      <StaffAppCard />
       <Toolbar>
         <input className="input-field !min-h-0 w-64 !py-1.5" placeholder="Search name, code, department…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select className="input-field !min-h-0 w-36 !py-1.5" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -670,77 +670,6 @@ function Payroll({ boot }) {
   );
 }
 
-/* ───────────── Staff app: install + updates ───────────── */
-
-function InstallQr({ link, size = 160, alt = 'QR code to install the SACONE Staff app' }) {
-  const [src, setSrc] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    import('qrcode')
-      .then(({ default: QRCode }) => QRCode.toDataURL(link, { margin: 1, width: 280, errorCorrectionLevel: 'M' }))
-      .then((url) => { if (alive) setSrc(url); })
-      .catch(() => undefined);
-    return () => { alive = false; };
-  }, [link]);
-  if (!src) return <div className="animate-pulse rounded-xl bg-slate-100" style={{ width: size, height: size }} />;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} width={size} height={size} className="rounded-xl bg-white p-2 ring-1 ring-slate-200" />;
-}
-
-/**
- * The SACONE Staff app this server offers: version, an install QR / link for a new phone, and
- * "Check for new version". Phones that have the app update themselves with one tap.
- */
-function StaffAppCard() {
-  const { checkPermission } = useAuth();
-  const [status, setStatus] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-  useEffect(() => { apiRequest('/api/hr/staff-app').then(setStatus).catch((e) => setError(e.message)); }, []);
-  const check = async () => {
-    setBusy(true);
-    setError('');
-    try { setStatus(await apiRequest('/api/hr/staff-app/check', { method: 'POST' })); } catch (e) { setError(e.message); } finally { setBusy(false); }
-  };
-  const latest = status?.latest;
-  const host = status?.server?.addresses?.[0];
-  const installUrl = host ? `http://${host}:${status.server.port}/api/app/sacone-staff.apk` : null;
-  const githubUrl = latest ? `https://github.com/${status.repo}/releases/download/${latest.tag}/sacone-staff.apk` : null;
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex-1">
-          <div className="font-semibold text-slate-900">📲 SACONE Staff app</div>
-          <div className="text-slate-600">
-            {latest
-              ? <>Latest <b>{latest.versionName} (build {latest.versionCode})</b> · {(latest.size / 1048576).toFixed(1)} MB · {new Date(latest.publishedAt).toLocaleDateString('en-IN')}. Phones with the app see <b>Update now</b> and update in one tap.</>
-              : 'No Staff app release on this server yet. New versions are built on GitHub and copied here automatically (every 30 minutes).'}
-          </div>
-          {status?.lastError && <div className="mt-1 text-xs text-rose-700">Last check: {status.lastError}</div>}
-          {error && <div className="mt-1 text-xs text-rose-700">{error}</div>}
-        </div>
-        {latest && <button type="button" className="btn-secondary text-sm" onClick={() => setOpen((v) => !v)}>{open ? 'Hide install QR' : 'Install on a phone'}</button>}
-        {checkPermission('hr.employees.edit') && (
-          <button type="button" className="btn-secondary text-sm" disabled={busy} onClick={check}>{busy ? 'Checking…' : 'Check for new version'}</button>
-        )}
-      </div>
-      {open && latest && (
-        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3">
-          {installUrl && <InstallQr link={installUrl} />}
-          <div className="max-w-md space-y-1 text-xs text-slate-600">
-            <div className="font-semibold text-slate-900">First install on a staff phone</div>
-            <div>Phone on the shop Wi-Fi → scan with the camera → download → open → Install (allow “Install unknown apps” if Android asks). Then open the app and enter this server’s address.</div>
-            {installUrl && <code className="block break-all rounded bg-slate-50 px-2 py-1 font-mono">{installUrl}</code>}
-            {githubUrl && <div>Away from the shop: <a className="font-medium text-brand-600 underline" href={githubUrl} target="_blank" rel="noreferrer">download from GitHub</a>.</div>}
-            <div>After this, every new version shows <b>Update now</b> in the app.</div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* ───────────── Check-in code ───────────── */
 
 /** The live check-in code for staff whose method needs it. Hidden until asked, so it is not on screen for everyone. */
@@ -772,107 +701,11 @@ function CheckinCode() {
         <>
           <div className="font-mono text-3xl font-bold tracking-[0.3em] text-slate-900" aria-live="polite">{data ? `${data.code.slice(0, 3)} ${data.code.slice(3)}` : '··· ···'}</div>
           {data && <div className="text-xs text-slate-500">changes in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}{data.employees ? ` · used by ${data.employees} employee${data.employees === 1 ? '' : 's'}` : ''}</div>}
-          {data && <InstallQr link={`saconestaff://checkin?code=${data.code}`} size={150} alt="Staff check-in QR code" />}
+          {data && <QrImage link={`saconestaff://checkin?code=${data.code}`} size={150} alt="Staff check-in QR code" />}
           <button type="button" className="btn-secondary ml-auto" onClick={() => setShown(false)}>Hide</button>
         </>
       ) : <button type="button" className="btn-primary ml-auto" onClick={() => setShown(true)}>Show code</button>}
       {error && <div className="w-full text-xs text-red-600">{error}</div>}
-    </div>
-  );
-}
-
-/* ───────────── Attendance machines ───────────── */
-
-function Machines() {
-  const { checkPermission } = useAuth();
-  const canEdit = checkPermission('hr.settings.edit');
-  const [data, setData] = useState(null);
-  const [form, setForm] = useState({ serialNumber: '', name: '' });
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const load = useCallback(() => apiRequest('/api/hr/attendance-devices').then(setData).catch((e) => setError(e.message)), []);
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
-  const add = async (serialNumber, name) => {
-    setError('');
-    setMessage('');
-    try {
-      setData(await apiRequest('/api/hr/attendance-devices', { method: 'POST', body: JSON.stringify({ serialNumber, name }) }));
-      setForm({ serialNumber: '', name: '' });
-      setMessage(`Machine ${serialNumber.toUpperCase()} added. Its punches will come in within a minute.`);
-    } catch (e) { setError(e.message); }
-  };
-  const toggle = async (d) => {
-    setError('');
-    try { setData(await apiRequest(`/api/hr/attendance-devices/${d.id}/active`, { method: 'POST', body: JSON.stringify({ active: !d.isActive }) })); } catch (e) { setError(e.message); }
-  };
-  const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
-  const online = (iso) => iso && Date.now() - Date.parse(iso) < 5 * 60000;
-  if (!data) return error ? <Alert message={error} /> : <LoadingState />;
-  const address = data.server.addresses[0] || 'this PC’s IP address';
-  return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <div className="space-y-4">
-        <Alert message={error} />
-        <Alert type="success" message={message} />
-        <SectionCard title="Machines">
-          {!data.devices.length ? <p className="text-sm text-slate-500">No machine added yet.</p> : (
-            <div className="space-y-2">
-              {data.devices.map((d) => (
-                <div key={d.id} className={`flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-3 py-2 text-sm ${d.isActive ? '' : 'opacity-60'}`}>
-                  <span className={`h-2.5 w-2.5 rounded-full ${d.isActive && online(d.lastSeenAt) ? 'bg-emerald-500' : 'bg-slate-300'}`} title={online(d.lastSeenAt) ? 'Online' : 'Not heard from in 5 minutes'} />
-                  <div className="flex-1">
-                    <div className="font-medium">{d.name} <span className="font-mono text-xs text-slate-500">{d.serialNumber}</span></div>
-                    <div className="text-xs text-slate-500">Last heard {when(d.lastSeenAt)}{d.lastIp ? ` from ${d.lastIp}` : ''} · {d.punches} punches{d.lastPunchAt ? `, last ${when(d.lastPunchAt)}` : ''}</div>
-                  </div>
-                  {canEdit && <button type="button" className="text-xs text-slate-500" onClick={() => toggle(d)}>{d.isActive ? 'Remove' : 'Add back'}</button>}
-                </div>
-              ))}
-            </div>
-          )}
-          {canEdit && (
-            <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add(form.serialNumber, form.name); }}>
-              <Field label="Serial number" className="flex-1"><input className={field} required value={form.serialNumber} onChange={(e) => setForm({ ...form, serialNumber: e.target.value.toUpperCase().trim() })} /></Field>
-              <Field label="Name / place" className="flex-1"><input className={field} placeholder="e.g. Godown gate" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-              <button type="submit" className="btn-primary">Add machine</button>
-            </form>
-          )}
-        </SectionCard>
-        {data.waiting.length > 0 && (
-          <SectionCard title="Machines trying to connect">
-            <p className="mb-2 text-xs text-slate-500">These machines reached SACONE but are not added, so their punches are not taken yet (they keep them and send again).</p>
-            {data.waiting.map((w) => (
-              <div key={w.serialNumber} className="flex items-center gap-3 py-1 text-sm">
-                <span className="flex-1 font-mono">{w.serialNumber}</span>
-                <span className="text-xs text-slate-500">{w.lastIp} · {when(w.lastSeenAt)}</span>
-                {canEdit && <button type="button" className="btn-secondary !py-1" onClick={() => add(w.serialNumber, 'Attendance machine')}>Add</button>}
-              </div>
-            ))}
-          </SectionCard>
-        )}
-        {data.unmatched.length > 0 && (
-          <SectionCard title="Machine user IDs not given to an employee">
-            <p className="mb-2 text-xs text-slate-500">Edit the employee and enter this number as their Machine user ID; their earlier punches are then counted too.</p>
-            {data.unmatched.map((u) => (
-              <div key={u.machineUserId} className="flex items-center gap-3 py-1 text-sm">
-                <span className="w-16 font-mono font-semibold">{u.machineUserId}</span>
-                <span className="flex-1 text-xs text-slate-500">{u.punches} punch{u.punches === 1 ? '' : 'es'} · last {when(u.lastPunchAt)}</span>
-              </div>
-            ))}
-          </SectionCard>
-        )}
-      </div>
-      <SectionCard title="Connect a fingerprint machine">
-        <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">
-          <li>Works with ZKTeco, eSSL and other ZK-based machines that have <b>ADMS</b> / <b>Cloud server</b> / <b>Push</b> in their communication menu.</li>
-          <li>Connect the machine to the same network (LAN cable or Wi-Fi) as this SACONE PC.</li>
-          <li>On the machine: <b>Menu → Comm. → Cloud Server Setting</b> (or ADMS). Server address <b className="font-mono">{address}</b>, server port <b className="font-mono">{data.server.port}</b>, HTTPS / proxy off.
-            {data.server.addresses.length > 1 && <span className="text-xs text-slate-500"> (this PC also has {data.server.addresses.slice(1).join(', ')})</span>}</li>
-          <li>Set the machine’s date and time to India time.</li>
-          <li>Add the machine here with its serial number (Menu → System info → Device info), or press <b>Add</b> when it shows under “Machines trying to connect”.</li>
-          <li>Enrol each person’s finger on the machine with a user number, and enter that number as the employee’s <b>Machine user ID</b>.</li>
-        </ol>
-        <p className="mt-3 text-xs text-slate-500">The first punch of the day is the check-in, the last one the check-out. Days you correct by hand in the attendance register are not changed by the machine. Keep this PC’s IP address fixed (reserve it in the router) so the machine always finds it.</p>
-      </SectionCard>
     </div>
   );
 }
@@ -953,7 +786,6 @@ export default function EmployeesPage() {
     checkPermission('hr.leave.view') && { id: 'leave', label: 'Leave requests' },
     checkPermission('hr.advances.view') && { id: 'advances', label: 'Advances' },
     checkPermission('hr.payroll.view') && { id: 'payroll', label: 'Payroll' },
-    checkPermission('hr.settings.view') && { id: 'machines', label: 'Attendance machines' },
     checkPermission('hr.settings.view') && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
   const [picked, setTab] = useState(null);
@@ -972,7 +804,6 @@ export default function EmployeesPage() {
           {tab === 'leave' && <Leave />}
           {tab === 'advances' && <Advances boot={boot} />}
           {tab === 'payroll' && <Payroll boot={boot} />}
-          {tab === 'machines' && <Machines />}
           {tab === 'settings' && <Settings boot={boot} onChanged={loadBoot} />}
         </>
       )}

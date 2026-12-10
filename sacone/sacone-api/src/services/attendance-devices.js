@@ -13,7 +13,7 @@ import { authService } from './index.js';
  * Fingerprint attendance machines that "push" punches to a server (ZKTeco / eSSL / other
  * ZK-based machines with ADMS / Cloud Server / Push setting). The machine is pointed at this PC's
  * address and port 4000; it sends its serial number with every request. Only machines added in
- * ERP → Employees & Payroll → Attendance machines are heard, each belonging to one firm.
+ * ERP → Settings → Attendance machines are heard, each belonging to one firm.
  * A punch is matched to the employee whose "machine user ID" equals the user number on the machine.
  */
 
