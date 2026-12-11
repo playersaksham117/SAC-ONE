@@ -1,5 +1,6 @@
 import { withBuyerAddress } from '../../store/catalog';
 import { Ionicons } from '@expo/vector-icons';
+import { openCashDrawer, useDrawerStatus } from '../../lib/cashDrawer';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
@@ -25,6 +26,7 @@ const METHOD: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Card /
 
 export default function SaleDetail() {
   const { id, done } = useLocalSearchParams<{ id: string; done?: string }>();
+  const drawer = useDrawerStatus((s) => (id ? s.bySale[id] : undefined));
   const sale = useLedger((s) => s.sales.find((x) => x.id === id));
   const returns = useLedger((s) => s.returns);
   const info = useDevice((s) => s.info);
@@ -174,6 +176,19 @@ export default function SaleDetail() {
 
         <SectionTitle right={sale.origin ? null : <DocSyncBadge doc={sale} />}>Bill {sale.number}</SectionTitle>
         {sale.origin ? <Banner tone="info" messages={[sale.origin === 'erp' ? 'Made in SACONE ERP.' : 'Made on another SAC-POS terminal.']} /> : null}
+        {drawer?.state === 'opening' ? <Banner tone="info" messages={['Opening the cash drawer…']} /> : null}
+        {drawer?.state === 'opened' ? <Banner tone="success" messages={['Cash drawer opened.']} /> : null}
+        {drawer?.state === 'failed' ? (
+          <Banner tone="danger" title="Cash drawer did not open" messages={[drawer.error || 'Could not reach SACONE.']} />
+        ) : null}
+        {drawer?.state === 'failed' ? (
+          <Button
+            title="Try opening the drawer again"
+            icon="cash-outline"
+            variant="secondary"
+            onPress={() => void openCashDrawer(sale.id, { userId: sale.userId, reason: 'manual', billRef: sale.number })}
+          />
+        ) : null}
         {sale.syncError ? <Banner tone="danger" title="ERP could not post this bill" messages={[sale.syncError, 'A manager can fix and retry it in ERP → POS Devices & Sync → Sync inbox.']} /> : null}
         {sale.syncWarnings?.length ? <Banner tone="warning" messages={sale.syncWarnings} /> : null}
 

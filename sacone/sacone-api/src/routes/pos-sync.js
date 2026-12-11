@@ -16,6 +16,7 @@ import { attendanceService } from '../services/attendance.js';
 import { appUpdateService, staffAppUpdateService } from '../services/app-updates.js';
 import { signInLimit } from '../core/login-guard.js';
 import { posPairing } from '../services/pos-pairing.js';
+import { cashDrawerService } from '../services/cash-drawer.js';
 
 /** Tables behind what a terminal pulls (catalogue, stock, customers, staff, settings). */
 const POS_PULL_TABLES = new Set([
@@ -175,6 +176,13 @@ posSyncRouter.post('/attendance', asyncHandler(async (req, res) => {
   sendSuccess(res, attendanceService.posPunch(staff, String(req.body?.action || 'status')));
 }));
 
+/** Open the cash drawer on the receipt printer: a cash bill ('sale', with the counted notes) or the button ('manual'). */
+posSyncRouter.post('/cash-drawer/open', asyncHandler(async (req, res) => {
+  const userId = String(req.body?.userId || '');
+  const staff = userId ? posSyncService.staffStatus(req.device, { ids: userId }).staff[0] : null;
+  sendSuccess(res, await cashDrawerService.openFromTerminal(req.device, staff && { ...staff, id: userId }, req.body || {}));
+}));
+
 posSyncRouter.get('/staff', asyncHandler(async (req, res) => {
   sendSuccess(res, posSyncService.staffStatus(req.device, req.query));
 }));
@@ -227,6 +235,23 @@ posDeviceAdminRouter.get('/app-release', asyncHandler(async (req, res) => {
 }));
 posDeviceAdminRouter.post('/app-release/check', asyncHandler(async (req, res) => {
   sendSuccess(res, await appUpdateService.checkNow(req.actor));
+}));
+
+// Cash drawer on the receipt printer (declared before /:id)
+posDeviceAdminRouter.get('/cash-drawer', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.config(req.actor));
+}));
+posDeviceAdminRouter.put('/cash-drawer', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.saveConfig(req.body, req.actor));
+}));
+posDeviceAdminRouter.get('/cash-drawer/printers', asyncHandler(async (req, res) => {
+  sendSuccess(res, await cashDrawerService.printers(req.actor));
+}));
+posDeviceAdminRouter.post('/cash-drawer/test', asyncHandler(async (req, res) => {
+  sendSuccess(res, await cashDrawerService.test(req.actor));
+}));
+posDeviceAdminRouter.get('/cash-drawer/log', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.log(req.query, req.actor));
 }));
 
 // Sync inbox (declared before /:id so the paths don't collide)

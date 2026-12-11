@@ -12,6 +12,7 @@
  *  4. Stock only moves through the inventory movement engine (pos_sale / sales_return /
  *     adjustment requests awaiting approval) — never direct quantity writes.
  */
+import { cashDrawerService } from './cash-drawer.js';
 import { AppError } from '../core/http.js';
 import { nowIso } from '../core/utils.js';
 import { MOVEMENT_TYPES } from '../core/inventory-constants.js';
@@ -341,6 +342,8 @@ export class PosSyncService {
         labels: labelPrintSettings(),
         // Registered firms' addresses for the Ship To picker at checkout.
         shipToAddresses: firmService.shipToAddresses(),
+        // Cash drawer on the receipt printer: open it for cash bills, count notes at checkout.
+        cashDrawer: cashDrawerService.terminalSettings(),
       },
     };
   }

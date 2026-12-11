@@ -246,7 +246,7 @@ export const ERP_MODULES = [
     id: 'settings',
     section: 'administration',
     label: 'Settings',
-    description: 'System settings, and connecting & syncing apps and devices: SAC-POS terminals, Staff app, attendance machines, Web Store API',
+    description: 'System settings, and connecting & syncing apps and devices: SAC-POS terminals, cash drawer, Staff app, attendance machines, Web Store API',
     href: '/admin/settings',
     permission: 'core.system_settings.view',
     permissions: ['core.system_settings.view', 'pos.devices.view', 'hr.employees.view', 'hr.settings.view', 'webstore.api_settings.view'],

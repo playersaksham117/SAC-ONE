@@ -46,7 +46,20 @@ export interface PingResult {
     shipToAddresses?: { firmId: string; name: string; address: string; city: string; state: string; stateCode: string; gstin: string; phone: string }[];
     /** ERP → Settings → Barcode labels (default size, details on each label, footer). */
     labels?: { size?: string | null; fields?: string | null; footer?: string | null; businessName?: string };
+    /** Cash drawer on the receipt printer at the SACONE PC (older servers send none). */
+    cashDrawer?: { enabled: boolean; autoOpen: boolean; countNotes: boolean };
   };
+}
+
+export interface CashDrawerOpen {
+  userId: string;
+  reason: 'sale' | 'manual';
+  billRef?: string;
+  cashAmount?: number;
+  tendered?: number;
+  change?: number;
+  received?: Record<string, number>;
+  changeNotes?: Record<string, number>;
 }
 
 export interface LoginResult {
@@ -206,6 +219,9 @@ export const sync = {
     request<{ accountId: string | null; version: string | null; image: string | null }>(c.baseUrl, '/api/v1/sync/upi-qr', { headers: deviceHeaders(c), timeoutMs: 30000, query: series ? { series } : undefined }),
 
   /** Check in / out (or read today) for a staff member; the server takes the time. */
+  /** Open the cash drawer on the receipt printer at the SACONE PC; 'sale' carries the counted cash. */
+  openCashDrawer: (c: DeviceConfig, body: CashDrawerOpen) =>
+    request<{ opened: boolean; id: string }>(c.baseUrl, '/api/v1/sync/cash-drawer/open', { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 20000 }),
   attendance: (c: DeviceConfig, userId: string, action: 'status' | 'in' | 'out') =>
     request<{ today: AttendanceToday | null; date: string }>(c.baseUrl, '/api/v1/sync/attendance', {
       method: 'POST', body: { userId, action }, headers: deviceHeaders(c),
