@@ -379,9 +379,88 @@ export class OwnerBooksService {
     return DEFAULT_TAX_SETS;
   }
 
+  /**
+   * How tax is worked out: the owner's own percentage ("percent", the default once a percentage is
+   * set) or one of the slab sets. Stored in ob_settings as tax_pref.
+   */
+  taxPref() {
+    const row = this.db.prepare("SELECT value FROM ob_settings WHERE key = 'tax_pref'").get();
+    let saved = {};
+    try { saved = row ? JSON.parse(row.value) : {}; } catch { saved = {}; }
+    const percent = Number.isFinite(saved.percent) ? saved.percent : null;
+    const sets = this.taxSets();
+    let mode = saved.mode;
+    if (mode === 'percent' && percent == null) mode = null;
+    if (mode && mode !== 'percent' && !sets.some((x) => x.id === mode)) mode = null;
+    if (!mode) mode = percent != null ? 'percent' : sets[0]?.id;
+    return { percent, mode };
+  }
+
+  saveTaxPref({ percent, mode } = {}) {
+    const cur = this.taxPref();
+    let p = cur.percent;
+    if (percent !== undefined) {
+      if (percent === null || percent === '') p = null;
+      else {
+        p = Math.round(Number(percent) * 100) / 100;
+        if (!Number.isFinite(p) || p < 0 || p > 100) throw new AppError('The tax percentage is 0–100%', 400, 'BAD_PERCENT');
+      }
+    }
+    let m = mode === undefined ? (percent !== undefined && p != null ? 'percent' : cur.mode) : String(mode);
+    if (m === 'percent' && p == null) throw new AppError('Enter your tax percentage first', 400, 'NO_PERCENT');
+    if (m !== 'percent' && !this.taxSets().some((x) => x.id === m)) throw new AppError('Choose your percentage or a slab set', 400, 'BAD_MODE');
+    this.db.prepare("INSERT INTO ob_settings (key, value) VALUES ('tax_pref', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify({ percent: p, mode: m }));
+    return this.taxPref();
+  }
+
+  /**
+   * Tax on a profit: by the owner's percentage (setId 'percent') or a slab set; with no setId, by the
+   * saved choice. A loss or zero profit pays nothing.
+   */
   tax({ profit, setId } = {}) {
-    const set = this.taxSets().find((s) => s.id === setId) || this.taxSets()[0];
+    const pref = this.taxPref();
+    const id = setId || pref.mode;
+    if (id === 'percent' && pref.percent != null) {
+      const income = round2(Math.max(0, Number(profit) || 0));
+      const total = round2((income * pref.percent) / 100);
+      return {
+        set: { id: 'percent', name: `My rate (${pref.percent}%)`, percent: pref.percent, cessPercent: 0, rebateUpTo: 0, marginalRelief: false },
+        income, slabTax: total, rebate: 0, cess: 0, total,
+        lines: income > 0 ? [{ from: 0, upTo: null, rate: pref.percent, taxable: income, tax: total }] : [],
+      };
+    }
+    const set = this.taxSets().find((s) => s.id === id) || this.taxSets()[0];
     return { set, ...taxOn(profit, set) };
+  }
+
+  /** The weekly / monthly / quarterly / yearly report with profit before tax → tax → profit after tax. */
+  report(query = {}) {
+    const r = ownerInsights.report(query);
+    const t = this.taxRows(r.rows.map((x) => x.netProfit), r.total.netProfit, query.taxMode);
+    r.rows.forEach((x, i) => Object.assign(x, t.rows[i]));
+    Object.assign(r.total, t.total);
+    r.tax = { mode: t.mode, label: t.label, ratePercent: t.ratePercent, effective: t.effective };
+    return r;
+  }
+
+  /**
+   * Tax for a list of periods (report rows) and their total. By percentage each period pays its own
+   * share; by slab set the total is taxed by the slabs and each period with a profit carries that
+   * total at the same effective rate.
+   */
+  taxRows(rows, totalProfit, setId) {
+    const t = this.tax({ profit: totalProfit, setId });
+    const pos = (n) => Math.max(0, Number(n) || 0);
+    const rate = t.set.id === 'percent' ? t.set.percent : (t.income > 0 ? (t.total / t.income) * 100 : 0);
+    return {
+      mode: t.set.id, label: t.set.name, ratePercent: round2(rate), effective: t.set.id !== 'percent',
+      total: { profitBeforeTax: round2(totalProfit), tax: t.total, profitAfterTax: round2(totalProfit - t.total) },
+      rows: rows.map((r) => {
+        const tax = round2((pos(r) * rate) / 100);
+        return { profitBeforeTax: round2(r), tax, profitAfterTax: round2(r - tax) };
+      }),
+    };
   }
 
   /** Everything in the owner books, for a backup the owner keeps. */
@@ -392,6 +471,7 @@ export class OwnerBooksService {
       entries: this.db.prepare(`${ENTRY_SELECT} ORDER BY e.entry_date, e.created_at`).all().map(mapEntry)
         .map(({ id, date, kind, amount, category, group, note }) => ({ id, date, kind, amount, category, group, note })),
       taxSets: this.taxSets(),
+      taxPref: this.taxPref(),
       budgets: this.db.prepare('SELECT month, line_key AS key, amount FROM ob_budgets ORDER BY month, line_key').all(),
     };
   }

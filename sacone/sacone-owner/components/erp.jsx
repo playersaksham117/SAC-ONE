@@ -55,7 +55,7 @@ export function ErpBar({ status, firmId, onFirm, onRefreshed }) {
           </select>
         </div>
       )}
-      <div className="min-w-0 flex-1 text-xs text-slate-500">
+      <div className="order-last w-full text-xs text-slate-500 sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
         ERP figures are a copy made {ago(status?.refreshedAt)}; it refreshes every hour.
         {failed.map((f) => <span key={f.firmId} className="ml-2 text-rose-600">{f.name}: {f.error}</span>)}
         {error && <span className="ml-2 text-rose-600">{error}</span>}

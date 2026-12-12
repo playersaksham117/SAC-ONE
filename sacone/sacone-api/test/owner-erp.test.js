@@ -201,3 +201,37 @@ test('a refresh replaces the copy; a firm that cannot be read keeps its last cop
   assert.deepEqual(ownerInsights.erpStatus().firms, []);
   assert.equal(ownerInsights.report({ from: '2026-06-01', to: '2026-06-30' }).total.netSales, 0);
 });
+
+test('my tax percentage: saved in the owner settings, the default once set, no tax on a loss', () => {
+  // before a percentage is set, the first slab set is used
+  assert.equal(ownerBooks.taxPref().mode, 'new-regime');
+  assert.equal(ownerBooks.tax({ profit: 1000000 }).set.id, 'new-regime');
+  assert.throws(() => ownerBooks.saveTaxPref({ mode: 'percent' }), /percentage first/);
+  assert.throws(() => ownerBooks.saveTaxPref({ percent: 120 }), /0–100/);
+
+  assert.deepEqual(ownerBooks.saveTaxPref({ percent: 25 }), { percent: 25, mode: 'percent' });
+  const t = ownerBooks.tax({ profit: 80000 });
+  assert.deepEqual([t.set.id, t.income, t.total], ['percent', 80000, 20000]);
+  assert.equal(ownerBooks.tax({ profit: -5000 }).total, 0);
+  assert.equal(ownerBooks.tax({ profit: 0 }).total, 0);
+  // a slab set can still be chosen, once or as the saved choice
+  assert.equal(ownerBooks.tax({ profit: 100000, setId: 'firm' }).total, 31200);
+  assert.deepEqual(ownerBooks.saveTaxPref({ mode: 'firm' }), { percent: 25, mode: 'firm' });
+  assert.equal(ownerBooks.tax({ profit: 100000 }).set.id, 'firm');
+  ownerBooks.saveTaxPref({ mode: 'percent' });
+  assert.equal(ownerBooks.exportAll().taxPref.percent, 25);
+});
+
+test('reports: profit before tax → tax → profit after tax per period and in total', () => {
+  // a fresh ERP copy: June sales 1,400 net, cost 730 → gross 670; one week with a loss
+  refreshFromErp({ books: [{ firmId: 'f2', name: 'TRIZON', db: makeErp() }] });
+  const r = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'week', firmId: 'f2' });
+  assert.deepEqual(r.tax, { mode: 'percent', label: 'My rate (25%)', ratePercent: 25, effective: false });
+  assert.deepEqual(r.rows.map((x) => [x.profitBeforeTax, x.tax, x.profitAfterTax]), [
+    [320, 80, 240], [350, 87.5, 262.5], [0, 0, 0], [0, 0, 0], [0, 0, 0],
+  ]);
+  assert.deepEqual([r.total.profitBeforeTax, r.total.tax, r.total.profitAfterTax], [670, 167.5, 502.5]);
+
+  const slab = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'month', firmId: 'f2', taxMode: 'firm' });
+  assert.deepEqual([slab.tax.mode, slab.tax.effective, slab.total.tax], ['firm', true, 209.04]); // 30% + 4% cess
+});

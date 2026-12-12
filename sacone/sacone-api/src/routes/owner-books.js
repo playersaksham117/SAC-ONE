@@ -42,7 +42,9 @@ const fresh = () => { try { refreshIfStale(); } catch (err) { console.error(`[ow
 ownerBooksRouter.get('/pnl', h((req) => { fresh(); return ownerBooks.profitAndLoss(req.query); }));
 ownerBooksRouter.get('/erp/status', h(() => ownerInsights.erpStatus()));
 ownerBooksRouter.post('/erp/refresh', h(() => refreshFromErp()));
-ownerBooksRouter.get('/report', h((req) => { fresh(); return ownerInsights.report(req.query); }));
+ownerBooksRouter.get('/report', h((req) => { fresh(); return ownerBooks.report(req.query); }));
+ownerBooksRouter.get('/tax-pref', h(() => ownerBooks.taxPref()));
+ownerBooksRouter.put('/tax-pref', h((req) => ownerBooks.saveTaxPref(req.body || {})));
 ownerBooksRouter.get('/budget', h((req) => { fresh(); return ownerInsights.budget(req.query.month); }));
 ownerBooksRouter.put('/budget', h((req) => ownerInsights.saveBudget(req.body?.month, req.body?.lines)));
 ownerBooksRouter.post('/budget/copy', h((req) => ownerInsights.copyBudget(req.body || {})));
@@ -50,5 +52,5 @@ ownerBooksRouter.get('/budget/year', h((req) => ownerInsights.budgetYear(req.que
 ownerBooksRouter.get('/tax-sets', h(() => ownerBooks.taxSets()));
 ownerBooksRouter.put('/tax-sets', h((req) => ownerBooks.saveTaxSets(req.body?.sets)));
 ownerBooksRouter.post('/tax-sets/reset', h(() => ownerBooks.resetTaxSets()));
-ownerBooksRouter.get('/tax', h((req) => ownerBooks.tax({ profit: Number(req.query.profit), setId: req.query.setId })));
+ownerBooksRouter.get('/tax', h((req) => ({ ...ownerBooks.tax({ profit: Number(req.query.profit), setId: req.query.setId }), pref: ownerBooks.taxPref() })));
 ownerBooksRouter.get('/export', h(() => ownerBooks.exportAll()));

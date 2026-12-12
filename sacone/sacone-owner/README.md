@@ -13,6 +13,11 @@ read-only copy of ERP summaries (sales, cost of goods, money flows, purchases) f
   chart, and an income-tax estimate by the slab set you pick. The ERP part can be switched off.
 - **Reports**: weekly (Monday–Sunday), monthly, quarterly (Q1 = Apr–Jun) and yearly (April–March),
   as profit & loss or as money flows by mode, with a chart and a CSV download.
+- **Tax**: type your own tax percentage (for example 25%) or pick a slab set; once set, your
+  percentage is the default. The Dashboard, P&L and Reports show profit before tax → tax → profit
+  after tax (no tax on a loss). With a slab set, a report's periods carry the year's effective rate.
+- Charts show a big number with the % change against the period before, in ₹ Indian style
+  (₹1,23,456 / ₹1.2 L), and work on a phone.
 - **Budget**: a budget per category per month (your categories, plus ERP sales and purchases), with
   the actual and what is left, copy a month's budget to the next month, and the year month by month.
 - **Income & Expense**: add, edit, search, filter and delete entries.
@@ -97,7 +102,7 @@ app/(owner)/budget      monthly budget planner
 app/(owner)/entries     Income & Expense manager
 app/(owner)/import      upload, check rows, add; past uploads and undo
 app/(owner)/settings    categories and groups, tax slab sets, JSON download
-components/             OwnerShell (top bar), shared UI, erp.jsx (refresh bar, flow table)
+components/             OwnerShell (top bar), shared UI, erp.jsx (refresh bar), charts.jsx (chart kit), tax.jsx (tax card)
 lib/                    api client, auth, books (owner-books calls, ₹ and date formats, periods)
 ```
 
