@@ -12,6 +12,7 @@ import { amountInWords } from '../lib/receipt';
 import { useCartTotals } from '../lib/useCartTotals';
 import { holdCurrentBill, saveQuotation } from '../services/pos';
 import { lineKey, useCart } from '../store/cart';
+import { SkuPill } from './SkuPill';
 import { nextTap, usePrefs, type TapTrack } from '../store/prefs';
 import { findByCode, searchProducts, useCatalog } from '../store/catalog';
 import { useDevice } from '../store/device';
@@ -97,6 +98,8 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
   const issues = validateLine(line, { canOverridePrice: canOverride });
   const extra = [line.batchNumber ? `Batch ${line.batchNumber}` : '', line.serialNumbers?.length ? `S/N ${line.serialNumbers.join(', ')}` : ''].filter(Boolean).join(' · ');
   const [desc, setDesc] = useState(line.shortDescription ?? '');
+  const hasSku = Boolean(line.sku?.trim());
+  const skuOnly = Boolean(line.skuOnly) && hasSku;
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
       <Row gap={space.sm} style={{ paddingVertical: 8, alignItems: 'center' }}>
@@ -105,11 +108,24 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
           <Pressable onPress={tapName} disabled={!onTripleTap} testID={`inv-name-${lineKey(line)}`}
             accessibilityHint={onTripleTap ? 'Tap 3 times quickly to add this item on a new line' : undefined}
             style={{ alignSelf: 'flex-start', ...(onTripleTap ? { cursor: 'pointer', userSelect: 'none' } : {}) } as object}>
-            <Text style={[cellText, { fontWeight: '700' }]} numberOfLines={2} selectable={false}>{line.name}</Text>
+            <Text style={[cellText, { fontWeight: '700' }, skuOnly ? { color: colors.textMuted } : null]} numberOfLines={2} selectable={false}>{line.name}</Text>
           </Pressable>
-          <Text style={{ fontSize: font.xs, color: colors.textMuted }} numberOfLines={1}>
-            {line.sku}{compact ? ` · ${line.unit}` : ''} · Retail {formatMoney(line.listPrice)}{extra ? ` · ${extra}` : ''}
-          </Text>
+          <Row gap={6} style={{ marginTop: 2, alignItems: 'center' }}>
+            {hasSku ? (
+              <SkuPill
+                on={skuOnly}
+                label="SKU"
+                hint={skuOnly ? `Print ${line.name} by name` : `Print ${line.name} as SKU ${line.sku} only`}
+                onPress={() => updateLine(lineKey(line), { skuOnly: !skuOnly })}
+                testID={`inv-sku-only-${lineKey(line)}`}
+              />
+            ) : null}
+            <Text style={{ flex: 1, fontSize: font.xs, color: colors.textMuted }} numberOfLines={1}>
+              {skuOnly ? <Text style={{ color: colors.primary, fontWeight: '700' }}>Prints as </Text> : null}
+              <Text style={skuOnly ? { color: colors.primaryDark, fontWeight: '800', fontFamily: 'monospace' } : undefined}>{line.sku}</Text>
+              {compact ? ` · ${line.unit}` : ''} · Retail {formatMoney(line.listPrice)}{extra ? ` · ${extra}` : ''}
+            </Text>
+          </Row>
           {/* short description: printed under the item on this bill only */}
           <TextInput
             accessibilityLabel={`Short description for ${line.name}`}
@@ -184,6 +200,9 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
   const compact = (side ? width - SUMMARY_W : width) < FULL_TABLE_MIN && width > 0;
 
   const results = useMemo(() => (query.trim() ? searchProducts(products, query, 200) : []), [products, query]);
+  const skuLines = lines.filter((l) => l.sku?.trim());
+  const skuOn = skuLines.filter((l) => l.skuOnly).length;
+  const allSku = skuLines.length > 0 && skuOn === skuLines.length;
   const computed = useMemo(() => Object.fromEntries(totals.lines.map((l) => [lineKey(l), l])), [totals.lines]);
   const qty = lines.reduce((n, l) => n + l.quantity, 0);
 
@@ -339,7 +358,18 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
                 </View>
               ) : null}
             </Row>
-            <IconButton icon="barcode-outline" label="Scan barcode" tone="primary" onPress={() => router.push('/scan')} />
+            <Row gap={space.sm} style={{ alignItems: 'center' }}>
+              {skuLines.length ? (
+                <SkuPill
+                  on={allSku}
+                  label={allSku ? 'ALL AS SKU' : skuOn ? `SKU ${skuOn}/${skuLines.length}` : 'ALL AS SKU'}
+                  hint={allSku ? 'Print every item by name' : 'Print every item as its SKU only'}
+                  onPress={() => useCart.getState().setSkuOnlyAll(!allSku)}
+                  testID="inv-sku-only-all"
+                />
+              ) : null}
+              <IconButton icon="barcode-outline" label="Scan barcode" tone="primary" onPress={() => router.push('/scan')} />
+            </Row>
           </Row>
           <View style={{ zIndex: 2 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingHorizontal: space.md, height: 44, backgroundColor: colors.surface }}>
