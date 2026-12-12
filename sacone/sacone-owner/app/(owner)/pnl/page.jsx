@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import PageHeader, { Alert, EmptyState, LoadingState } from '../../../components/ui';
+import { ErpBar } from '../../../components/erp';
+import { COLORS, ChartCard, CompareBars, KpiCard, TrendChart, change, rupees } from '../../../components/charts';
+import { TaxChooser, TaxFlow, useTaxPref } from '../../../components/tax';
 import { books, fyLabel, fyStart, FY_MONTHS, inr, inrShort, periodRange, showMonth, today } from '../../../lib/books';
 
 const KINDS = [
@@ -33,9 +35,12 @@ export default function ProfitAndLossPage() {
   const range = periodRange(period);
   const [pnl, setPnl] = useState(null);
   const [error, setError] = useState('');
-  const [sets, setSets] = useState([]);
-  const [setId, setSetId] = useState('');
   const [tax, setTax] = useState(null);
+  const [prev, setPrev] = useState(null);
+  const taxPref = useTaxPref();
+  const prevRange = previousRange(period, range);
+  const [withErp, setWithErp] = useState(true);
+  const [tick, setTick] = useState(0);
 
   const thisFy = fyStart(today());
   const years = useMemo(() => {
@@ -49,25 +54,26 @@ export default function ProfitAndLossPage() {
     if (!range.from || !range.to || range.from > range.to) return;
     let gone = false;
     setError('');
-    books.get('/pnl', { from: range.from, to: range.to })
+    books.get('/pnl', { from: range.from, to: range.to, erp: withErp ? 'on' : 'off' })
       .then((d) => { if (!gone) setPnl(d); })
       .catch((e) => { if (!gone) setError(e.message); });
     return () => { gone = true; };
-  }, [range.from, range.to]);
-
+  }, [range.from, range.to, withErp, tick]);
   useEffect(() => {
-    books.get('/tax-sets').then((s) => {
-      setSets(s);
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('ob_tax_set') : '';
-      setSetId(s.some((x) => x.id === saved) ? saved : s[0]?.id || '');
-    }).catch(() => {});
-  }, []);
+    if (!prevRange) { setPrev(null); return undefined; }
+    let gone = false;
+    books.get('/pnl', { from: prevRange.from, to: prevRange.to, erp: withErp ? 'on' : 'off' })
+      .then((d) => { if (!gone) setPrev(d); }).catch(() => { if (!gone) setPrev(null); });
+    return () => { gone = true; };
+  }, [prevRange?.from, prevRange?.to, withErp, tick]);
+  const [erpStatus, setErpStatus] = useState(null);
+  useEffect(() => { books.get('/erp/status').then(setErpStatus).catch(() => {}); }, [tick, pnl]);
 
+  const mode = taxPref.pref?.mode;
   useEffect(() => {
-    if (!pnl || !setId) return;
-    try { localStorage.setItem('ob_tax_set', setId); } catch { /* ignore */ }
-    books.get('/tax', { profit: pnl.profit, setId }).then(setTax).catch(() => setTax(null));
-  }, [pnl, setId]);
+    if (!pnl || !mode) return;
+    books.get('/tax', { profit: pnl.netProfit, setId: mode }).then(setTax).catch(() => setTax(null));
+  }, [pnl, mode, taxPref.pref?.percent]);
 
   const set = (patch) => setPeriod((p) => ({ ...p, ...patch }));
 
@@ -75,9 +81,11 @@ export default function ProfitAndLossPage() {
     <div>
       <PageHeader
         title="Profit & Loss"
-        description={`${range.label}${pnl ? ` · ${pnl.entries} entr${pnl.entries === 1 ? 'y' : 'ies'}` : ''}`}
+        description={`${range.label}${pnl ? ` · ${pnl.entries} entr${pnl.entries === 1 ? 'y' : 'ies'}${pnl.erp ? ` · ${pnl.erp.invoices} ERP bills` : ''}` : ''}`}
         actions={<Link href="/entries" className="btn-primary">+ Add income / expense</Link>}
       />
+
+      {withErp && <ErpBar status={erpStatus} onRefreshed={() => setTick((n) => n + 1)} />}
 
       <div className="card mb-4 flex flex-wrap items-end gap-3">
         <div>
@@ -123,6 +131,10 @@ export default function ProfitAndLossPage() {
             </div>
           </>
         )}
+        <label className="ml-auto flex items-center gap-2 self-center text-sm text-slate-700">
+          <input type="checkbox" className="h-4 w-4" checked={withErp} onChange={(e) => setWithErp(e.target.checked)} />
+          Include ERP sales &amp; cost of goods
+        </label>
       </div>
 
       <Alert message={error} />
@@ -131,14 +143,22 @@ export default function ProfitAndLossPage() {
 
       {pnl && (
         <>
-          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Total label="Income" value={pnl.income} tone="text-emerald-700" />
-            <Total label="Expenses" value={pnl.expense} tone="text-rose-700" />
-            <Total label={pnl.profit >= 0 ? 'Net profit' : 'Net loss'} value={pnl.profit} tone={pnl.profit >= 0 ? 'text-slate-900' : 'text-rose-700'} strong
-              sub={pnl.income > 0 ? `${((pnl.profit / pnl.income) * 100).toFixed(1)}% of income` : null} />
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {pnl.erp && <KpiCard label="Gross profit on sales" value={pnl.erp.grossProfit} tone={pnl.erp.grossProfit >= 0 ? 'text-slate-900' : 'text-rose-600'} dot={COLORS.profit}
+              delta={prev?.erp ? change(pnl.erp.grossProfit, prev.erp.grossProfit) : null} deltaLabel={vsLabel(period)} hint={`From sales of ${rupees(pnl.erp.netSales)}`} />}
+            <KpiCard label={pnl.erp ? 'Other income' : 'Income'} value={pnl.income} dot={COLORS.income}
+              delta={prev ? change(pnl.income, prev.income) : null} deltaLabel={vsLabel(period)} />
+            <KpiCard label="Expenses" value={pnl.expense} dot={COLORS.expense} goodWhen="down"
+              delta={prev ? change(pnl.expense, prev.expense) : null} deltaLabel={vsLabel(period)} />
+            <KpiCard label={pnl.netProfit >= 0 ? 'Profit before tax' : 'Loss'} value={pnl.netProfit} tone={pnl.netProfit >= 0 ? 'text-slate-900' : 'text-rose-600'} dot={COLORS.net}
+              delta={prev ? change(pnl.netProfit, prev.netProfit) : null} deltaLabel={vsLabel(period)}
+              hint={tax ? `After tax ${rupees(pnl.netProfit - tax.total)}` : null} />
+            {!pnl.erp && <div className="hidden lg:block" />}
           </div>
 
-          {pnl.entries === 0 ? (
+          {pnl.erp && <Trading erp={pnl.erp} />}
+
+          {pnl.entries === 0 && !(pnl.erp && pnl.erp.invoices) ? (
             <EmptyState
               title="Nothing in this period yet"
               description="Add income and expenses by hand, or upload a statement, list or ready P&L from the Upload tab."
@@ -151,66 +171,56 @@ export default function ProfitAndLossPage() {
               </div>
 
               {pnl.months.length > 1 && (
-                <div className="card mb-4">
-                  <h3 className="mb-3 text-sm font-semibold text-slate-700">Month by month</h3>
-                  <div className="h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={pnl.months.map((m) => ({ ...m, label: showMonth(m.month) }))} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                        <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} />
-                        <YAxis tickFormatter={inrShort} tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} width={56} />
-                        <Tooltip formatter={(v) => inr(v)} />
-                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                        <Bar dataKey="income" name="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="expense" name="Expenses" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-                        <Line dataKey="profit" name="Profit" stroke="#0f172a" strokeWidth={2} dot={{ r: 3 }} />
-                      </ComposedChart>
-                    </ResponsiveContainer>
-                  </div>
+                <div className="mb-4 grid gap-4 lg:grid-cols-2">
+                  <ChartCard title="Month by month" hint={pnl.erp ? 'Gross profit on sales and your other income, against expenses' : 'Income against expenses'}>
+                    <CompareBars data={pnl.months.map((m) => ({ label: showMonth(m.month), gross: m.grossProfit || 0, income: m.income, expense: m.expense }))}
+                      series={[...(pnl.erp ? [{ key: 'gross', name: 'Gross profit', color: COLORS.profit }] : []), { key: 'income', name: pnl.erp ? 'Other income' : 'Income', color: COLORS.income }, { key: 'expense', name: 'Expenses', color: COLORS.expense }]} />
+                  </ChartCard>
+                  <ChartCard title="Profit before tax" value={pnl.netProfit} valueTone={pnl.netProfit < 0 ? 'text-rose-600' : 'text-slate-900'} hint="Month by month">
+                    <TrendChart data={pnl.months.map((m) => ({ label: showMonth(m.month), net: m.netProfit ?? m.profit }))} series={[{ key: 'net', name: 'Profit before tax', color: COLORS.sales }]} />
+                  </ChartCard>
                 </div>
               )}
             </>
           )}
 
           <div className="card">
-            <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-700">Income tax on this profit (estimate)</h3>
-                <p className="text-xs text-slate-500">By the slab set you choose. Edit the slabs under Categories &amp; Slabs.</p>
-              </div>
-              <select aria-label="Tax slab set" className="input-field w-auto" value={setId} onChange={(e) => setSetId(e.target.value)}>
-                {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-slate-700">Tax on this profit (estimate)</h3>
+              <p className="text-xs text-slate-500">By your own percentage, or by a slab set. Edit the slab sets under Categories &amp; Slabs.</p>
             </div>
-            {tax && (
-              <div className="grid gap-4 md:grid-cols-[1fr_auto]">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
-                      <th className="py-2 font-medium">Slab</th><th className="py-2 text-right font-medium">Rate</th>
-                      <th className="py-2 text-right font-medium">Taxable</th><th className="py-2 text-right font-medium">Tax</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tax.lines.length === 0 && <tr><td colSpan={4} className="py-3 text-slate-500">No tax: there is no profit in this period.</td></tr>}
-                    {tax.lines.map((l) => (
-                      <tr key={l.from} className="border-b border-slate-100">
-                        <td className="py-2">{l.upTo == null ? (l.from === 0 ? 'All profit' : `Above ${inr(l.from)}`) : `${inr(l.from)} – ${inr(l.upTo)}`}</td>
-                        <td className="py-2 text-right">{l.rate}%</td>
-                        <td className="py-2 text-right tabular-nums">{inr(l.taxable)}</td>
-                        <td className="py-2 text-right tabular-nums">{inr(l.tax)}</td>
+            {tax && <TaxFlow profit={pnl.netProfit} taxAmount={tax.total} label={tax.set.id === 'percent' ? `${tax.set.percent}%` : tax.set.name} />}
+            <div className="mt-4"><TaxChooser tax={taxPref} /></div>
+            {tax && tax.set.id !== 'percent' && tax.lines.length > 0 && (
+              <details className="mt-4">
+                <summary className="cursor-pointer text-sm font-medium text-slate-600">How the slabs work out</summary>
+                <div className="mt-3 grid gap-4 md:grid-cols-[1fr_auto]">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
+                        <th className="py-2 font-medium">Slab</th><th className="py-2 text-right font-medium">Rate</th>
+                        <th className="py-2 text-right font-medium">Taxable</th><th className="py-2 text-right font-medium">Tax</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <dl className="min-w-[16rem] space-y-1.5 rounded-lg bg-slate-50 p-4 text-sm">
-                  <Row label="Slab tax" value={inr(tax.slabTax)} />
-                  {tax.rebate > 0 && <Row label={tax.set.marginalRelief && tax.income > tax.set.rebateUpTo ? 'Marginal relief' : 'Rebate'} value={`− ${inr(tax.rebate)}`} />}
-                  {tax.cess > 0 && <Row label={`Cess ${tax.set.cessPercent}%`} value={inr(tax.cess)} />}
-                  <div className="border-t border-slate-200 pt-1.5"><Row label="Tax payable" value={inr(tax.total)} strong /></div>
-                  <Row label="Profit after tax" value={inr(pnl.profit - tax.total)} />
-                </dl>
-              </div>
+                    </thead>
+                    <tbody>
+                      {tax.lines.map((l) => (
+                        <tr key={l.from} className="border-b border-slate-100">
+                          <td className="py-2">{l.upTo == null ? (l.from === 0 ? 'All profit' : `Above ${inr(l.from)}`) : `${inr(l.from)} – ${inr(l.upTo)}`}</td>
+                          <td className="py-2 text-right">{l.rate}%</td>
+                          <td className="py-2 text-right tabular-nums">{inr(l.taxable)}</td>
+                          <td className="py-2 text-right tabular-nums">{inr(l.tax)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <dl className="min-w-[16rem] space-y-1.5 rounded-lg bg-slate-50 p-4 text-sm">
+                    <Row label="Slab tax" value={inr(tax.slabTax)} />
+                    {tax.rebate > 0 && <Row label={tax.set.marginalRelief && tax.income > tax.set.rebateUpTo ? 'Marginal relief' : 'Rebate'} value={`− ${inr(tax.rebate)}`} />}
+                    {tax.cess > 0 && <Row label={`Cess ${tax.set.cessPercent}%`} value={inr(tax.cess)} />}
+                    <div className="border-t border-slate-200 pt-1.5"><Row label="Tax payable" value={inr(tax.total)} strong /></div>
+                  </dl>
+                </div>
+              </details>
             )}
             <p className="mt-3 text-xs text-slate-400">An estimate only: no surcharge, deductions or presumptive schemes. Check with your CA before filing.</p>
           </div>
@@ -220,12 +230,44 @@ export default function ProfitAndLossPage() {
   );
 }
 
-function Total({ label, value, tone, strong, sub }) {
+/** The same kind of period one step earlier: last year, last quarter, last month, or the same number of days before. */
+function previousRange(period, range) {
+  if (period.kind === 'fy') return periodRange({ ...period, year: period.year - 1 });
+  if (period.kind === 'quarter') return periodRange(period.part === 1 ? { ...period, year: period.year - 1, part: 4 } : { ...period, part: period.part - 1 });
+  if (period.kind === 'month') {
+    // FY months run Apr (4) … Mar (3); the month before April is March of the year before
+    if (period.part === 4) return periodRange({ ...period, year: period.year - 1, part: 3 });
+    return periodRange({ ...period, part: period.part === 1 ? 12 : period.part - 1 });
+  }
+  if (!range.from || !range.to || range.from > range.to) return null;
+  const day = 864e5;
+  const len = Math.round((Date.parse(range.to) - Date.parse(range.from)) / day) + 1;
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+  return { from: iso(Date.parse(range.from) - len * day), to: iso(Date.parse(range.from) - day) };
+}
+
+const vsLabel = (period) => ({ fy: 'vs last year', quarter: 'vs last quarter', month: 'vs last month' }[period.kind] || 'vs the period before');
+
+/** The trading part from the copy of ERP figures: sales before GST, returns, cost of goods. */
+function Trading({ erp }) {
   return (
-    <div className={`card ${strong ? 'ring-2 ring-slate-900/5' : ''}`}>
-      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{inr(Math.abs(value))}</div>
-      {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
+    <div className="card mb-4">
+      <h3 className="mb-2 text-sm font-semibold text-slate-700">Trading (from the ERP, all firms)</h3>
+      <dl className="max-w-xl space-y-1.5 text-sm">
+        <Row label="Sales before GST" value={inr(erp.sales)} />
+        {erp.returns > 0 && <Row label="Less sales returns" value={`− ${inr(erp.returns)}`} />}
+        <Row label="Net sales" value={inr(erp.netSales)} strong />
+        <Row label="Less cost of goods sold" value={`− ${inr(erp.cogs)}`} />
+        <div className="border-t border-slate-200 pt-1.5"><Row label={erp.grossProfit >= 0 ? 'Gross profit' : 'Gross loss'} value={inr(erp.grossProfit)} strong /></div>
+        <Row label="GST collected (not income)" value={inr(erp.gst)} />
+      </dl>
+      {erp.noCostValue > 0 && (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {inr(erp.noCostValue)} of sales ({erp.noCostLines} bill line{erp.noCostLines === 1 ? '' : 's'}) had no purchase cost: no purchase
+          price in Products and no purchase bill. They are counted at zero profit (cost = sale value). Add the purchase price or bill in the
+          ERP and refresh to see their real profit.
+        </p>
+      )}
     </div>
   );
 }

@@ -5,8 +5,9 @@ import { config } from '../config/index.js';
 
 /**
  * SACONE Owner books: the owner's own income, expenses and profit & loss, in a database file of
- * their own (data/owner/owner-books.db next to the main file). Nothing here reads or writes the
- * ERP books, and the ERP never reads this file.
+ * their own (data/owner/owner-books.db next to the main file). The ERP never reads or writes this
+ * file. It keeps a read-only copy of ERP summaries (sales, money flows, purchases per firm per day),
+ * written only by erp-sync.js, so the Owner pages never read the ERP books themselves.
  */
 export function ownerBooksPath() {
   if (process.env.OWNER_BOOKS_PATH) return path.resolve(process.env.OWNER_BOOKS_PATH);
@@ -51,6 +52,59 @@ const SCHEMA = [
   CREATE TABLE IF NOT EXISTS ob_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+  );
+  `,
+  // 2: a read-only copy of ERP summaries (per firm, per day) and the monthly budget.
+  // The ERP tables are never read by the Owner pages; "Refresh from ERP" rewrites these copies.
+  `
+  CREATE TABLE IF NOT EXISTS ob_erp_firms (
+    firm_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    refreshed_at TEXT,
+    error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS ob_erp_sales_daily (
+    firm_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    invoices INTEGER NOT NULL DEFAULT 0,
+    taxable REAL NOT NULL DEFAULT 0,
+    gst REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    credit REAL NOT NULL DEFAULT 0,
+    returns INTEGER NOT NULL DEFAULT 0,
+    return_taxable REAL NOT NULL DEFAULT 0,
+    return_gst REAL NOT NULL DEFAULT 0,
+    return_total REAL NOT NULL DEFAULT 0,
+    cogs REAL NOT NULL DEFAULT 0,
+    no_cost_value REAL NOT NULL DEFAULT 0,
+    no_cost_lines INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (firm_id, day)
+  );
+  CREATE TABLE IF NOT EXISTS ob_erp_flows_daily (
+    firm_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+    source TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (firm_id, day, mode, direction, source)
+  );
+  CREATE TABLE IF NOT EXISTS ob_erp_purchases_daily (
+    firm_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    bills INTEGER NOT NULL DEFAULT 0,
+    taxable REAL NOT NULL DEFAULT 0,
+    gst REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (firm_id, day)
+  );
+  CREATE TABLE IF NOT EXISTS ob_budgets (
+    month TEXT NOT NULL,
+    line_key TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount >= 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (month, line_key)
   );
   `,
 ];
