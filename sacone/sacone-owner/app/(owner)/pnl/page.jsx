@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import PageHeader, { Alert, EmptyState, LoadingState } from '../../../components/ui';
+import { ErpBar } from '../../../components/erp';
 import { books, fyLabel, fyStart, FY_MONTHS, inr, inrShort, periodRange, showMonth, today } from '../../../lib/books';
 
 const KINDS = [
@@ -36,6 +37,8 @@ export default function ProfitAndLossPage() {
   const [sets, setSets] = useState([]);
   const [setId, setSetId] = useState('');
   const [tax, setTax] = useState(null);
+  const [withErp, setWithErp] = useState(true);
+  const [tick, setTick] = useState(0);
 
   const thisFy = fyStart(today());
   const years = useMemo(() => {
@@ -49,11 +52,13 @@ export default function ProfitAndLossPage() {
     if (!range.from || !range.to || range.from > range.to) return;
     let gone = false;
     setError('');
-    books.get('/pnl', { from: range.from, to: range.to })
+    books.get('/pnl', { from: range.from, to: range.to, erp: withErp ? 'on' : 'off' })
       .then((d) => { if (!gone) setPnl(d); })
       .catch((e) => { if (!gone) setError(e.message); });
     return () => { gone = true; };
-  }, [range.from, range.to]);
+  }, [range.from, range.to, withErp, tick]);
+  const [erpStatus, setErpStatus] = useState(null);
+  useEffect(() => { books.get('/erp/status').then(setErpStatus).catch(() => {}); }, [tick, pnl]);
 
   useEffect(() => {
     books.get('/tax-sets').then((s) => {
@@ -66,7 +71,7 @@ export default function ProfitAndLossPage() {
   useEffect(() => {
     if (!pnl || !setId) return;
     try { localStorage.setItem('ob_tax_set', setId); } catch { /* ignore */ }
-    books.get('/tax', { profit: pnl.profit, setId }).then(setTax).catch(() => setTax(null));
+    books.get('/tax', { profit: pnl.netProfit, setId }).then(setTax).catch(() => setTax(null));
   }, [pnl, setId]);
 
   const set = (patch) => setPeriod((p) => ({ ...p, ...patch }));
@@ -75,9 +80,11 @@ export default function ProfitAndLossPage() {
     <div>
       <PageHeader
         title="Profit & Loss"
-        description={`${range.label}${pnl ? ` · ${pnl.entries} entr${pnl.entries === 1 ? 'y' : 'ies'}` : ''}`}
+        description={`${range.label}${pnl ? ` · ${pnl.entries} entr${pnl.entries === 1 ? 'y' : 'ies'}${pnl.erp ? ` · ${pnl.erp.invoices} ERP bills` : ''}` : ''}`}
         actions={<Link href="/entries" className="btn-primary">+ Add income / expense</Link>}
       />
+
+      {withErp && <ErpBar status={erpStatus} onRefreshed={() => setTick((n) => n + 1)} />}
 
       <div className="card mb-4 flex flex-wrap items-end gap-3">
         <div>
@@ -123,6 +130,10 @@ export default function ProfitAndLossPage() {
             </div>
           </>
         )}
+        <label className="ml-auto flex items-center gap-2 self-center text-sm text-slate-700">
+          <input type="checkbox" className="h-4 w-4" checked={withErp} onChange={(e) => setWithErp(e.target.checked)} />
+          Include ERP sales &amp; cost of goods
+        </label>
       </div>
 
       <Alert message={error} />
@@ -131,14 +142,17 @@ export default function ProfitAndLossPage() {
 
       {pnl && (
         <>
-          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Total label="Income" value={pnl.income} tone="text-emerald-700" />
+          <div className={`mb-4 grid grid-cols-1 gap-3 ${pnl.erp ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+            {pnl.erp && <Total label={pnl.erp.grossProfit >= 0 ? 'Gross profit on sales' : 'Gross loss on sales'} value={pnl.erp.grossProfit} tone={pnl.erp.grossProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'} sub={`Sales ${inr(pnl.erp.netSales)}`} />}
+            <Total label={pnl.erp ? 'Other income' : 'Income'} value={pnl.income} tone="text-emerald-700" />
             <Total label="Expenses" value={pnl.expense} tone="text-rose-700" />
-            <Total label={pnl.profit >= 0 ? 'Net profit' : 'Net loss'} value={pnl.profit} tone={pnl.profit >= 0 ? 'text-slate-900' : 'text-rose-700'} strong
-              sub={pnl.income > 0 ? `${((pnl.profit / pnl.income) * 100).toFixed(1)}% of income` : null} />
+            <Total label={pnl.netProfit >= 0 ? 'Net profit' : 'Net loss'} value={pnl.netProfit} tone={pnl.netProfit >= 0 ? 'text-slate-900' : 'text-rose-700'} strong
+              sub={revenue(pnl) > 0 ? `${((pnl.netProfit / revenue(pnl)) * 100).toFixed(1)}% of ${pnl.erp ? 'sales + income' : 'income'}` : null} />
           </div>
 
-          {pnl.entries === 0 ? (
+          {pnl.erp && <Trading erp={pnl.erp} />}
+
+          {pnl.entries === 0 && !(pnl.erp && pnl.erp.invoices) ? (
             <EmptyState
               title="Nothing in this period yet"
               description="Add income and expenses by hand, or upload a statement, list or ready P&L from the Upload tab."
@@ -155,15 +169,16 @@ export default function ProfitAndLossPage() {
                   <h3 className="mb-3 text-sm font-semibold text-slate-700">Month by month</h3>
                   <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={pnl.months.map((m) => ({ ...m, label: showMonth(m.month) }))} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+                      <ComposedChart data={pnl.months.map((m) => ({ ...m, label: showMonth(m.month), net: m.netProfit ?? m.profit }))} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                         <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} />
                         <YAxis tickFormatter={inrShort} tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} width={56} />
                         <Tooltip formatter={(v) => inr(v)} />
                         <Legend wrapperStyle={{ fontSize: 12 }} />
-                        <Bar dataKey="income" name="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
+                        {pnl.erp && <Bar dataKey="grossProfit" name="Gross profit on sales" fill="#6366f1" radius={[4, 4, 0, 0]} />}
+                        <Bar dataKey="income" name={pnl.erp ? 'Other income' : 'Income'} fill="#10b981" radius={[4, 4, 0, 0]} />
                         <Bar dataKey="expense" name="Expenses" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-                        <Line dataKey="profit" name="Profit" stroke="#0f172a" strokeWidth={2} dot={{ r: 3 }} />
+                        <Line dataKey="net" name="Net profit" stroke="#0f172a" strokeWidth={2} dot={{ r: 3 }} />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -208,13 +223,39 @@ export default function ProfitAndLossPage() {
                   {tax.rebate > 0 && <Row label={tax.set.marginalRelief && tax.income > tax.set.rebateUpTo ? 'Marginal relief' : 'Rebate'} value={`− ${inr(tax.rebate)}`} />}
                   {tax.cess > 0 && <Row label={`Cess ${tax.set.cessPercent}%`} value={inr(tax.cess)} />}
                   <div className="border-t border-slate-200 pt-1.5"><Row label="Tax payable" value={inr(tax.total)} strong /></div>
-                  <Row label="Profit after tax" value={inr(pnl.profit - tax.total)} />
+                  <Row label="Profit after tax" value={inr(pnl.netProfit - tax.total)} />
                 </dl>
               </div>
             )}
             <p className="mt-3 text-xs text-slate-400">An estimate only: no surcharge, deductions or presumptive schemes. Check with your CA before filing.</p>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+const revenue = (pnl) => pnl.income + (pnl.erp ? pnl.erp.netSales : 0);
+
+/** The trading part from the copy of ERP figures: sales before GST, returns, cost of goods. */
+function Trading({ erp }) {
+  return (
+    <div className="card mb-4">
+      <h3 className="mb-2 text-sm font-semibold text-slate-700">Trading (from the ERP, all firms)</h3>
+      <dl className="max-w-xl space-y-1.5 text-sm">
+        <Row label="Sales before GST" value={inr(erp.sales)} />
+        {erp.returns > 0 && <Row label="Less sales returns" value={`− ${inr(erp.returns)}`} />}
+        <Row label="Net sales" value={inr(erp.netSales)} strong />
+        <Row label="Less cost of goods sold" value={`− ${inr(erp.cogs)}`} />
+        <div className="border-t border-slate-200 pt-1.5"><Row label={erp.grossProfit >= 0 ? 'Gross profit' : 'Gross loss'} value={inr(erp.grossProfit)} strong /></div>
+        <Row label="GST collected (not income)" value={inr(erp.gst)} />
+      </dl>
+      {erp.noCostValue > 0 && (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {inr(erp.noCostValue)} of sales ({erp.noCostLines} bill line{erp.noCostLines === 1 ? '' : 's'}) had no purchase cost: no purchase
+          price in Products and no purchase bill. They are counted at zero profit (cost = sale value). Add the purchase price or bill in the
+          ERP and refresh to see their real profit.
+        </p>
       )}
     </div>
   );

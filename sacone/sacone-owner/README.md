@@ -1,11 +1,20 @@
 # SACONE Owner
 
-The owner's own books, completely separate from the ERP. It holds only what the owner enters
-or uploads, and shows the profit & loss from it:
+The owner's own books, separate from the ERP. It holds what the owner enters or uploads, plus a
+read-only copy of ERP summaries (sales, cost of goods, money flows, purchases) for each firm:
 
-- **Profit & Loss**: a financial year (April–March), quarter, month or custom dates. It shows income,
-  expenses, net profit, each category group with its categories, a month-by-month chart, and an
-  income-tax estimate by the slab set you pick.
+- **Dashboard** (home): sales before GST, GST, gross and net profit for today, this week, this month,
+  the last 30 days, this quarter, this financial year or custom dates, for all firms or one firm.
+  Money in and out by mode (cash, UPI, bank, credit still due), where it came from (sales, customer
+  receipts, refunds, supplier payments, commission, transfers between accounts), and a table by firm.
+- **Profit & Loss**: a financial year (April–March), quarter, month or custom dates. Sales before GST
+  less returns, less the cost of goods sold, gives the gross profit; plus your other income, less
+  your expenses, gives the net profit. Each category group with its categories, a month-by-month
+  chart, and an income-tax estimate by the slab set you pick. The ERP part can be switched off.
+- **Reports**: weekly (Monday–Sunday), monthly, quarterly (Q1 = Apr–Jun) and yearly (April–March),
+  as profit & loss or as money flows by mode, with a chart and a CSV download.
+- **Budget**: a budget per category per month (your categories, plus ERP sales and purchases), with
+  the actual and what is left, copy a month's budget to the next month, and the year month by month.
 - **Income & Expense**: add, edit, search, filter and delete entries.
 - **Upload**: Excel (.xlsx), PDF, CSV or JSON. Three kinds of file are understood:
   - an income & expense list (Date, Type, Amount, Category, Group, Note…);
@@ -20,8 +29,19 @@ or uploads, and shows the profit & loss from it:
   a firm at a flat 30%, all with 4% cess. You can also download everything as JSON. That file
   can be uploaded again.
 
-Nothing here reads or writes the ERP's books (sales, purchases, stock, banking), and the ERP
-never reads the owner books.
+### ERP figures: a read-only copy
+
+The Owner pages never read the ERP books. The owner books keep their own copy of ERP **summaries**
+per firm and per day (India time): bills that are not voided (taxable, GST, total, credit), sales
+returns, cost of goods sold, money in and out by mode and source, and supplier bills. The copy is
+rewritten by **↻ Refresh from ERP**, when a page finds it more than an hour old, and every hour by
+the API. Nothing is ever written to the ERP books, and the ERP never reads the owner books.
+
+Cost of goods follows the ERP's per-sale profit rule: the cost typed on the bill line, else the
+average purchase-bill rate up to the sale date, else the purchase price in Products. A line with no
+cost from any of these counts as **zero profit** (its cost is taken as its sale value); the P&L and
+reports show how much of the sales had no cost. A return takes its cost back on the return day.
+Set `OWNER_ERP_REFRESH=off` in `sacone-api/.env` to stop the hourly refresh.
 
 ## Where the data is
 
@@ -70,14 +90,18 @@ address, set `OWNER_APP_ORIGIN` in `sacone-api/.env`.
 
 ```
 app/login               owner-key sign-in
+app/(owner)/dashboard   sales, profit and money flows (home)
 app/(owner)/pnl         Profit & Loss + tax estimate
+app/(owner)/reports     weekly / monthly / quarterly / yearly reports
+app/(owner)/budget      monthly budget planner
 app/(owner)/entries     Income & Expense manager
 app/(owner)/import      upload, check rows, add; past uploads and undo
 app/(owner)/settings    categories and groups, tax slab sets, JSON download
-components/             OwnerShell (top bar), shared UI
+components/             OwnerShell (top bar), shared UI, erp.jsx (refresh bar, flow table)
 lib/                    api client, auth, books (owner-books calls, ₹ and date formats, periods)
 ```
 
 The server side is `sacone-api/src/owner-books/`: `db.js` (the file), `parse.js` (reading
-uploads) and `service.js` (entries, imports, P&L, tax). Tests are in
-`sacone-api/test/owner-books.test.js`.
+uploads), `service.js` (entries, imports, P&L, tax), `erp-sync.js` (the copy of ERP summaries) and
+`insights.js` (reports and budget). Tests are in `sacone-api/test/owner-books.test.js` and
+`sacone-api/test/owner-erp.test.js`.

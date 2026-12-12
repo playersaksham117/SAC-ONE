@@ -4,6 +4,8 @@ import { authenticate } from '../middleware/auth.js';
 import { isGroupOwner } from '../services/index.js';
 import { ownerBooks } from '../owner-books/service.js';
 import { parseUpload } from '../owner-books/parse.js';
+import { ownerInsights } from '../owner-books/insights.js';
+import { refreshFromErp, refreshIfStale } from '../owner-books/erp-sync.js';
 
 /**
  * SACONE Owner books (/api/owner-books): the owner's own income, expenses and P&L, kept in a
@@ -34,7 +36,17 @@ ownerBooksRouter.post('/import', h((req) => ownerBooks.importRows(req.body || {}
 ownerBooksRouter.get('/imports', h(() => ownerBooks.imports()));
 ownerBooksRouter.post('/imports/:id/undo', h((req) => ownerBooks.undoImport(req.params.id)));
 
-ownerBooksRouter.get('/pnl', h((req) => ownerBooks.profitAndLoss(req.query)));
+// The ERP figures come from the owner books' own copy of ERP summaries, refreshed when an hour old
+// (and by the "Refresh from ERP" button); these pages never read the ERP books.
+const fresh = () => { try { refreshIfStale(); } catch (err) { console.error(`[owner-books] ERP refresh: ${err.message}`); } };
+ownerBooksRouter.get('/pnl', h((req) => { fresh(); return ownerBooks.profitAndLoss(req.query); }));
+ownerBooksRouter.get('/erp/status', h(() => ownerInsights.erpStatus()));
+ownerBooksRouter.post('/erp/refresh', h(() => refreshFromErp()));
+ownerBooksRouter.get('/report', h((req) => { fresh(); return ownerInsights.report(req.query); }));
+ownerBooksRouter.get('/budget', h((req) => { fresh(); return ownerInsights.budget(req.query.month); }));
+ownerBooksRouter.put('/budget', h((req) => ownerInsights.saveBudget(req.body?.month, req.body?.lines)));
+ownerBooksRouter.post('/budget/copy', h((req) => ownerInsights.copyBudget(req.body || {})));
+ownerBooksRouter.get('/budget/year', h((req) => ownerInsights.budgetYear(req.query.fy)));
 ownerBooksRouter.get('/tax-sets', h(() => ownerBooks.taxSets()));
 ownerBooksRouter.put('/tax-sets', h((req) => ownerBooks.saveTaxSets(req.body?.sets)));
 ownerBooksRouter.post('/tax-sets/reset', h(() => ownerBooks.resetTaxSets()));

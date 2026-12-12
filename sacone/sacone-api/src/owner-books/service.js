@@ -2,6 +2,7 @@ import { AppError } from '../core/http.js';
 import { generateId, nowIso } from '../core/utils.js';
 import { getOwnerBooks } from './db.js';
 import { parseDate } from './parse.js';
+import { ownerInsights } from './insights.js';
 
 const KINDS = new Set(['income', 'expense']);
 const SOURCES = new Set(['manual', 'json', 'csv', 'excel', 'pdf']);
@@ -166,6 +167,7 @@ export class OwnerBooksService {
     }
     this.db.transaction(() => {
       this.db.prepare('UPDATE ob_entries SET category_id = ?, updated_at = ? WHERE category_id = ?').run(moveTo || null, nowIso(), id);
+      this.db.prepare('DELETE FROM ob_budgets WHERE line_key = ?').run(id);
       this.db.prepare('DELETE FROM ob_categories WHERE id = ?').run(id);
     })();
     return { success: true };
@@ -303,7 +305,12 @@ export class OwnerBooksService {
   }
 
   // ── profit & loss ────────────────────────────────────────────────────────
-  profitAndLoss({ from, to } = {}) {
+  /**
+   * The P&L: the owner's own income and expenses, and (unless erp is 'off') the ERP's trading part
+   * from the copy of ERP summaries: sales before GST less returns, less the cost of goods sold.
+   * Net profit = gross profit from sales + other income − expenses.
+   */
+  profitAndLoss({ from, to, erp = 'on', firmId } = {}) {
     const f = parseDate(from); const t = parseDate(to);
     if (!f || !t || f > t) throw new AppError('Choose a valid period', 400, 'BAD_PERIOD');
     const rows = this.db.prepare(`
@@ -331,9 +338,22 @@ export class OwnerBooksService {
     const list = [...groups.values()]
       .map((g) => ({ ...g, total: round2(g.total), categories: g.categories.sort((a, b) => b.total - a.total) }))
       .sort((a, b) => b.total - a.total);
+    const trading = erp === 'off' ? null : ownerInsights.erpPnl({ from: f, to: t, firmId });
+    if (trading) {
+      const byMonth = new Map(months.map((m) => [m.month, m]));
+      for (const m of trading.months) {
+        if (!byMonth.has(m.month)) byMonth.set(m.month, { month: m.month, income: 0, expense: 0, profit: 0 });
+        Object.assign(byMonth.get(m.month), { netSales: m.netSales, cogs: m.cogs, grossProfit: m.grossProfit });
+      }
+      months.splice(0, months.length, ...[...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month))
+        .map((m) => ({ netSales: 0, cogs: 0, grossProfit: 0, ...m, netProfit: round2((m.grossProfit || 0) + m.income - m.expense) })));
+    }
+    const grossProfit = trading ? trading.grossProfit : 0;
     return {
       from: f, to: t, entries: count,
       income: round2(income), expense: round2(expense), profit: round2(income - expense),
+      erp: trading,
+      netProfit: round2(grossProfit + income - expense),
       incomeGroups: list.filter((g) => g.kind === 'income'),
       expenseGroups: list.filter((g) => g.kind === 'expense'),
       months,
@@ -372,6 +392,7 @@ export class OwnerBooksService {
       entries: this.db.prepare(`${ENTRY_SELECT} ORDER BY e.entry_date, e.created_at`).all().map(mapEntry)
         .map(({ id, date, kind, amount, category, group, note }) => ({ id, date, kind, amount, category, group, note })),
       taxSets: this.taxSets(),
+      budgets: this.db.prepare('SELECT month, line_key AS key, amount FROM ob_budgets ORDER BY month, line_key').all(),
     };
   }
 }

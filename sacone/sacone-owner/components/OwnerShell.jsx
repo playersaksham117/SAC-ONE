@@ -5,7 +5,10 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '../lib/auth-context';
 
 const NAV = [
+  { href: '/dashboard', label: 'Dashboard', icon: '🏠' },
   { href: '/pnl', label: 'Profit & Loss', icon: '📊' },
+  { href: '/reports', label: 'Reports', icon: '📈' },
+  { href: '/budget', label: 'Budget', icon: '🎯' },
   { href: '/entries', label: 'Income & Expense', icon: '💸' },
   { href: '/import', label: 'Upload', icon: '📥' },
   { href: '/settings', label: 'Categories & Slabs', icon: '⚙️' },
@@ -20,7 +23,7 @@ export default function OwnerShell({ children }) {
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950 text-white">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-6">
-          <Link href="/pnl" className="flex items-center gap-2.5">
+          <Link href="/dashboard" className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-lg">👑</span>
             <span className="hidden leading-tight sm:block">
               <span className="block text-sm font-bold tracking-tight">SACONE Owner</span>
