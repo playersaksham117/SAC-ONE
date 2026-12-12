@@ -17,7 +17,6 @@ import { useCurrentUser, useSession } from '../../store/session';
 import { syncNow, useSyncStatus } from '../../sync/engine';
 import { confirm } from '../../ui/dialogs';
 import { DocSyncBadge } from '../../ui/SyncBadge';
-import { AttendanceCard } from '../../ui/AttendanceCard';
 import { AppUpdateCard } from '../../ui/AppUpdateCard';
 import { openCashDrawer, useDrawerStatus } from '../../lib/cashDrawer';
 import {
@@ -149,7 +148,6 @@ export default function More() {
             <Button title="Lock" size="sm" variant="secondary" icon="lock-closed-outline" onPress={lock} testID="lock" />
           </Row>
         </Card>
-        <AttendanceCard />
 
         <Row style={{ marginTop: space.sm }} gap={space.sm}>
           <Button title="Barcode labels" icon="pricetags-outline" variant="secondary" onPress={() => router.push('/labels')} style={{ flex: 1 }} testID="open-labels" />

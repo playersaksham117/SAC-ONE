@@ -128,12 +128,6 @@ export interface BatchInfo {
 /** A registered batch of a product, to pick on a bill line. */
 export interface ProductBatch { batchNumber: string; received: number; sold: number; balance: number; firstReceived: string | null }
 
-/** Today's attendance row for a staff member (times are ISO; inTime / outTime are IST 'HH:MM'). */
-export interface AttendanceToday {
-  status: 'present' | 'half_day' | 'absent' | 'leave' | 'holiday' | 'week_off';
-  checkIn: string | null; checkOut: string | null; inTime: string | null; outTime: string | null;
-  minutes: number; late: boolean; source: string;
-}
 
 /** Long-poll result: `changed` once data this terminal pulls was written on the server. */
 export interface ChangeFeed {
@@ -218,14 +212,9 @@ export const sync = {
   upiQr: (c: DeviceConfig, series?: 'quick') =>
     request<{ accountId: string | null; version: string | null; image: string | null }>(c.baseUrl, '/api/v1/sync/upi-qr', { headers: deviceHeaders(c), timeoutMs: 30000, query: series ? { series } : undefined }),
 
-  /** Check in / out (or read today) for a staff member; the server takes the time. */
   /** Open the cash drawer on the receipt printer at the SACONE PC; 'sale' carries the counted cash. */
   openCashDrawer: (c: DeviceConfig, body: CashDrawerOpen) =>
     request<{ opened: boolean; id: string }>(c.baseUrl, '/api/v1/sync/cash-drawer/open', { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 20000 }),
-  attendance: (c: DeviceConfig, userId: string, action: 'status' | 'in' | 'out') =>
-    request<{ today: AttendanceToday | null; date: string }>(c.baseUrl, '/api/v1/sync/attendance', {
-      method: 'POST', body: { userId, action }, headers: deviceHeaders(c),
-    }),
 
   /** Registered batches of a product (received on purchase bills), for the batch box on a bill line. */
   batches: (c: DeviceConfig, productId: string) =>
