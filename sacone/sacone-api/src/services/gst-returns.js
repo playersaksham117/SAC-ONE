@@ -137,10 +137,10 @@ function shipState(raw) {
 
 const partyState = (gstin, saved) => (/^\d{2}$/.test(String(saved || '')) ? String(saved) : (looksLikeGstin(gstin) ? String(gstin).trim().slice(0, 2) : ''));
 
-/** Series and running number of a document number ('SE/0198/26-27' → 'SE/#/26-27', 198). */
+/** Series and running number of a document number ('SE/0198/26-27' → 'SE/#/26-27', 198; Idea+ 'G285/2026-2027' → 'G#/2026-2027', 285). */
 function seriesOf(number) {
   const s = String(number || '');
-  const fy = s.match(/([/-]\d{2}-\d{2})$/);
+  const fy = s.match(/([/-](?:\d{2}|\d{4})-(?:\d{2}|\d{4}))$/);
   const head = fy ? s.slice(0, -fy[1].length) : s;
   const m = head.match(/^(.*?)(\d+)(\D*)$/);
   if (!m) return { series: s, n: 0 };

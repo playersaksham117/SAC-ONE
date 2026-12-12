@@ -241,6 +241,9 @@ test('units map to GST UQC codes; document series', () => {
   assert.equal(uqcOf('PCS', '998719'), 'NA');
   assert.deepEqual(_test.seriesOf('SE/QB/0005/26-27'), { series: 'SE/QB/#/26-27', n: 5 });
   assert.deepEqual(_test.seriesOf('TR/0278/26-27'), { series: 'TR/#/26-27', n: 278 });
+  assert.deepEqual(_test.seriesOf('G285/2026-2027'), { series: 'G#/2026-2027', n: 285 });
+  assert.deepEqual(_test.seriesOf('G7/2026-27'), { series: 'G#/2026-27', n: 7 });
+  assert.equal(_test.docRanges(['G271/2026-2027', 'G300/2026-2027', 'G285/2026-2027'].map((number) => ({ number, cancelled: false }))).length, 1);
 });
 
 test('periods: month, quarter of the financial year, whole year; quarterly (QRMP) due dates', () => {
