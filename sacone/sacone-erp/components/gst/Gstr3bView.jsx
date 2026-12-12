@@ -5,7 +5,7 @@ import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { Alert, LoadingState } from '../ui';
 import { SectionCard, StatCard } from '../module-ui';
-import { FilingBox, FilingStatus, Table, Warnings, dmy, inr, saveJson } from './GstShared';
+import { FilingBox, FilingStatus, PORTAL, PortalLink, PrintButton, Table, Warnings, dmy, inr, saveJson } from './GstShared';
 
 const HEADS = [['igst', 'IGST'], ['cgst', 'CGST'], ['sgst', 'SGST']];
 
@@ -75,11 +75,15 @@ export default function Gstr3bView({ period }) {
             <FilingStatus filing={data.filing} due={data.due.gstr3b} today={new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)} />
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="no-print flex flex-wrap gap-2">
           <button type="button" className="btn-secondary" onClick={load}>↻ Refresh</button>
-          <button type="button" className="btn-secondary" onClick={async () => { try { saveJson(await apiRequest(`/api/gst/gstr3b/json?period=${period}`), `GSTR3B_${data.firm.gstin}_${data.fp}.json`); } catch (e) { setError(e.message); } }}>⬇ 3B JSON</button>
+          <PrintButton />
+          <PortalLink href={PORTAL.challan}>Create challan</PortalLink>
+          <PortalLink href={PORTAL.returns}>File on portal</PortalLink>
+          <button type="button" className="btn-secondary" disabled={!data.fileable} onClick={async () => { try { saveJson(await apiRequest(`/api/gst/gstr3b/json?period=${period}`), `GSTR3B_${data.firm.gstin}_${data.fp}.json`); } catch (e) { setError(e.message); } }}>⬇ 3B JSON</button>
         </div>
       </div>
+      {data.due.iff ? <Alert type="info" message={`Quarterly filer (QRMP): no GSTR-3B for this month. Pay the tax below by challan PMT-06 by ${dmy(data.due.pmt06)} (or use the fixed-sum option on the portal); file 3B for the quarter.`} /> : null}
       {data.filing?.changedSinceFiling ? <Alert message="Bills or purchases of this month changed after GSTR-3B was filed: adjust the difference in next month's 3B." /> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -136,7 +140,7 @@ export default function Gstr3bView({ period }) {
 
       <SectionCard title="6.1 Payment of tax" subtitle="Credit ledger used in the legal order (IGST credit first; CGST credit never pays SGST, nor SGST credit CGST); the rest is paid in cash.">
         {canEdit ? (
-          <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="no-print mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Unused credit brought forward (electronic credit ledger balance at the start of the month)</div>
             <div className="grid gap-3 sm:grid-cols-3">
               {HEADS.map(([k, label]) => (
@@ -179,7 +183,7 @@ export default function Gstr3bView({ period }) {
       </SectionCard>
 
       <FilingBox
-        type="GSTR3B" period={period} filing={data.filing} canEdit={canEdit} onSaved={load}
+        type="GSTR3B" period={period} fileable={data.fileable && Boolean(data.due.gstr3b)} filing={data.filing} canEdit={canEdit} onSaved={load}
         extraValue={{ openingCredit: bf, cashPaid: { ...so.cash, ...cash } }}
         extra={(
           <div className="mb-3 grid gap-3 sm:grid-cols-4">

@@ -20,7 +20,7 @@ process.env.DEFAULT_ADMIN_PASSWORD = 'setup-pass-for-tests';
 
 const { runDatabaseSetup } = await import('../src/database/setup.js');
 const { getDatabase, closeDatabase } = await import('../src/database/connection.js');
-const { gstReturnsService, setOff, read2b, uqcOf, _test } = await import('../src/services/gst-returns.js');
+const { gstReturnsService, setOff, read2b, uqcOf, periodInfo, _test } = await import('../src/services/gst-returns.js');
 const { gstinStatus } = await import('../src/core/gstin.js');
 
 const owner = { user: { id: 'u-owner', fullName: 'Owner' }, permissions: ['*'] };
@@ -98,6 +98,7 @@ function seed() {
 before(async () => {
   await runDatabaseSetup();
   seed();
+  owner.user.id = getDatabase().prepare('SELECT id FROM users LIMIT 1').get().id; // a real user (settings link to users)
 });
 
 after(() => {
@@ -240,4 +241,39 @@ test('units map to GST UQC codes; document series', () => {
   assert.equal(uqcOf('PCS', '998719'), 'NA');
   assert.deepEqual(_test.seriesOf('SE/QB/0005/26-27'), { series: 'SE/QB/#/26-27', n: 5 });
   assert.deepEqual(_test.seriesOf('TR/0278/26-27'), { series: 'TR/#/26-27', n: 278 });
+});
+
+test('periods: month, quarter of the financial year, whole year; quarterly (QRMP) due dates', () => {
+  const q = periodInfo('2026-Q3', { quarterly: true, stateCode: '03' });
+  assert.deepEqual([q.from, q.to, q.fp, q.months, q.due.gstr1, q.due.gstr3b], ['2026-10-01', '2026-12-31', '122026', 3, '2027-01-13', '2027-01-24']);
+  assert.equal(periodInfo('2026-Q4', { quarterly: true, stateCode: '27' }).due.gstr3b, '2027-04-22');
+  assert.deepEqual([periodInfo('2026-Q4').from, periodInfo('2026-Q4').to], ['2027-01-01', '2027-03-31']);
+  const y = periodInfo('2026-FY');
+  assert.deepEqual([y.from, y.to, y.fileable], ['2026-04-01', '2027-03-31', false]);
+  const m = periodInfo('2026-11', { quarterly: true });
+  assert.deepEqual([m.due.iff, m.due.gstr1, m.due.gstr3b, m.due.pmt06], [true, '2026-12-13', null, '2026-12-25']);
+  assert.deepEqual([periodInfo('2026-11').due.gstr1, periodInfo('2026-11').due.gstr3b], ['2026-12-11', '2026-12-20']);
+  assert.throws(() => periodInfo('2026-13'), /Choose a month/);
+});
+
+test('quarter and year add up the months; a year cannot be marked filed', () => {
+  const nov = gstReturnsService.gstr1({ period: P }, owner).totals.net.txval;
+  const oct = gstReturnsService.gstr1({ period: '2026-10' }, owner).totals.net.txval;
+  assert.equal(gstReturnsService.gstr1({ period: '2026-Q3' }, owner).totals.net.txval, Math.round((nov + oct) * 100) / 100);
+  assert.equal(gstReturnsService.gstr1Json({ period: '2026-Q3' }, owner).fp, '122026');
+  assert.throws(() => gstReturnsService.saveFiling('GSTR1', '2026-FY', { status: 'draft' }, owner), /whole year/);
+});
+
+test('quarterly filer setting; GSTR-2 purchase register', () => {
+  assert.equal(gstReturnsService.settings(owner).filingFrequency, 'monthly');
+  assert.throws(() => gstReturnsService.saveSettings({ filingFrequency: 'quarterly' }, clerk), /permission/i);
+  gstReturnsService.saveSettings({ filingFrequency: 'quarterly' }, owner);
+  assert.equal(gstReturnsService.overview({ period: '2026-Q3' }, owner).due.gstr3b, '2027-01-24');
+  gstReturnsService.saveSettings({ filingFrequency: 'monthly' }, owner);
+  const g2 = gstReturnsService.gstr2({ period: P }, owner);
+  assert.deepEqual(g2.b2b.map((b) => [b.gstin, b.invoiceNumber, b.taxable, b.cgst]), [['03AMSPS5731J1ZL', 'WC/77', 50000, 4500]]);
+  assert.deepEqual(g2.unregistered.map((b) => [b.supplierName, b.taxable]), [['LOCAL FITTER', 2000]]);
+  assert.deepEqual(g2.totals.itc, { igst: 0, cgst: 4500, sgst: 4500 });
+  assert.equal(g2.totals.net.taxable, 52000);
+  assert.equal(g2.partyWise.length, 2);
 });

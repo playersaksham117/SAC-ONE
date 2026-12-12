@@ -77,3 +77,13 @@
     display: none;
   }
 }
+
+/* Print / Save as PDF: just the page content (GST returns and other reports) */
+@media print {
+  aside, header, .no-print, [data-testid="module-hub"] { display: none !important; }
+  main { padding: 0 !important; }
+  body { background: #fff !important; }
+  .shadow-sm, .shadow, .shadow-md { box-shadow: none !important; }
+  table { font-size: 10px; }
+  section, tr { break-inside: avoid; }
+}

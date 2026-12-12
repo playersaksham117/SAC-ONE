@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAuth } from '../../lib/auth-context';
 import { usePathname, useRouter } from 'next/navigation';
 import { apiRequest } from '../../lib/api';
 import { Alert, LoadingState } from '../ui';
@@ -37,6 +38,7 @@ function ReturnCard({ name, what, due, filing, today, lines, problems, onOpen, a
 }
 
 export default function GstOverview({ period }) {
+  const { checkPermission } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [data, setData] = useState(null);
@@ -46,6 +48,9 @@ export default function GstOverview({ period }) {
     apiRequest(`/api/gst/overview?period=${period}`).then(setData).catch((e) => setError(e.message));
   }, [period]);
   useEffect(() => { setData(null); load(); }, [load]);
+  const setFrequency = async (v) => {
+    try { await apiRequest('/api/gst/settings', { method: 'PUT', body: JSON.stringify({ filingFrequency: v }) }); load(); } catch (e) { setError(e.message); }
+  };
   const go = (view) => router.replace(`${pathname}?view=${view}`, { scroll: false });
 
   if (!data) return error ? <Alert message={error} /> : <LoadingState rows={4} />;
@@ -68,8 +73,18 @@ export default function GstOverview({ period }) {
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">State</div>
           <div>{data.firm.state || '—'}</div>
         </div>
-        <div className="ml-auto text-right text-xs text-slate-400">
-          Monthly filer · GSTR-1 by {dmy(data.due.gstr1)} · GSTR-3B by {dmy(data.due.gstr3b)}
+        <div className="ml-auto flex flex-col items-end gap-1.5 text-right text-xs text-slate-400">
+          <div className="inline-flex rounded-lg bg-white/10 p-0.5">
+            {[['monthly', 'Monthly returns'], ['quarterly', 'Quarterly (QRMP)']].map(([v, l]) => (
+              <button key={v} type="button" disabled={!checkPermission('finance.gst_returns.edit')} onClick={() => setFrequency(v)}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${data.filingFrequency === v ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white'}`}>{l}</button>
+            ))}
+          </div>
+          <div>
+            {!data.fileable ? 'Whole year: to view and print (no return is filed for a year)'
+              : data.due.iff ? `IFF (optional, B2B) by ${dmy(data.due.gstr1)} · tax by PMT-06 by ${dmy(data.due.pmt06)} · no 3B this month`
+                : `GSTR-1 by ${dmy(data.due.gstr1)} · GSTR-3B by ${dmy(data.due.gstr3b)}`}
+          </div>
         </div>
       </div>
 

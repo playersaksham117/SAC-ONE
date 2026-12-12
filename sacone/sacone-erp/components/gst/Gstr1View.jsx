@@ -5,7 +5,7 @@ import { apiRequest } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { Alert, LoadingState } from '../ui';
 import { SectionCard, StatCard } from '../module-ui';
-import { FilingBox, FilingStatus, Table, Warnings, dmy, inr, saveCsv, saveJson } from './GstShared';
+import { FilingBox, FilingStatus, PORTAL, PortalLink, PrintButton, Table, Warnings, dmy, inr, saveCsv, saveJson } from './GstShared';
 
 const TABS = [
   { id: 'b2b', label: 'B2B', table: '4A', hint: 'Bills to GST-registered buyers, invoice-wise' },
@@ -98,15 +98,17 @@ export default function Gstr1View({ period }) {
       <Alert message={error} />
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-white px-4 py-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-500">GSTR-1 · {data.label}</div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-500">{data.due.iff ? 'IFF (B2B only, optional) / GSTR-1' : 'GSTR-1'} · {data.label}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-slate-600">
             <span className="font-mono">{data.firm.gstin || 'No GSTIN'}</span><span>·</span>
             <FilingStatus filing={data.filing} due={data.due.gstr1} today={new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)} />
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="no-print flex flex-wrap gap-2">
           <button type="button" className="btn-secondary" onClick={load}>↻ Refresh</button>
-          <button type="button" className="btn-primary" disabled={busy || !data.firm.gstin} onClick={downloadJson} title="Upload on the GST portal: Returns → GSTR-1 → Prepare offline → Upload">
+          <PrintButton />
+          <PortalLink href={PORTAL.returns}>Upload on portal</PortalLink>
+          <button type="button" className="btn-primary" disabled={busy || !data.firm.gstin || !data.fileable} onClick={downloadJson} title={data.fileable ? 'Upload on the GST portal: Returns → GSTR-1 → Prepare offline → Upload' : 'Choose a month or a quarter: the portal has no yearly GSTR-1'}>
             ⬇ JSON for GST portal
           </button>
         </div>
@@ -121,14 +123,14 @@ export default function Gstr1View({ period }) {
         <StatCard label="SGST" value={inr(t.net.samt)} tone="info" />
       </div>
 
-      <SectionCard title="Checks before upload" subtitle="Problems the GST portal would reject, and things to look at.">
+      <SectionCard title="Checks before upload" subtitle="Problems the GST portal would reject, and things to look at." action={<PortalLink href={PORTAL.searchGstin}>Check GSTIN online</PortalLink>}>
         <Warnings items={data.warnings} />
       </SectionCard>
 
       <SectionCard
         title={`Table ${current.table} · ${current.label}`}
         subtitle={current.hint}
-        action={<button type="button" className="btn-secondary text-xs" onClick={csv} disabled={!rows?.length}>⬇ CSV</button>}
+        action={<button type="button" className="btn-secondary no-print text-xs" onClick={csv} disabled={!rows?.length}>⬇ CSV</button>}
       >
         <div className="-mx-1 mb-3 flex gap-1 overflow-x-auto pb-1">
           {TABS.map((x) => (
@@ -148,7 +150,7 @@ export default function Gstr1View({ period }) {
                 : <Table rows={rows} columns={hsnCols} />}
       </SectionCard>
 
-      <FilingBox type="GSTR1" period={period} filing={data.filing} canEdit={checkPermission('finance.gst_returns.edit')} onSaved={load} />
+      <FilingBox type="GSTR1" period={period} fileable={data.fileable} filing={data.filing} canEdit={checkPermission('finance.gst_returns.edit')} onSaved={load} />
     </div>
   );
 }

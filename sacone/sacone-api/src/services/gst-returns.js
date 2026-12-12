@@ -32,19 +32,57 @@ const DEAD_RETURN = ['cancelled', 'canceled', 'voided', 'void', 'draft'];
 const HEADS = ['igst', 'cgst', 'sgst', 'cess'];
 const zeroHeads = () => ({ igst: 0, cgst: 0, sgst: 0, cess: 0 });
 
-/** 'YYYY-MM' → first / last day, the portal's 'MMYYYY', and the GSTR-1 / GSTR-3B due dates (monthly filers). */
-export function periodInfo(period) {
-  if (!isMonth(period)) throw new AppError('Choose a month (YYYY-MM)', 400);
-  const [y, m] = period.split('-').map(Number);
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+/** States whose quarterly (QRMP) GSTR-3B is due on the 22nd; all others on the 24th. */
+const QRMP_22 = new Set(['22', '23', '24', '25', '26', '27', '29', '30', '31', '32', '33', '34', '35', '36', '37', '97']);
+const ym = (idx) => `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`;
+const lastDay = (idx) => new Date(Date.UTC(Math.floor(idx / 12), (idx % 12) + 1, 0)).getUTCDate();
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * A return period: 'YYYY-MM' (a month), 'YYYY-Qn' (quarter n of the financial year starting April
+ * YYYY) or 'YYYY-FY' (the whole financial year, to view only). Gives the dates, the portal's
+ * 'MMYYYY' (last month of the period), and the due dates: monthly filers GSTR-1 on the 11th and
+ * GSTR-3B on the 20th; quarterly (QRMP) filers GSTR-1 on the 13th after the quarter (IFF for
+ * months 1 and 2, optional) and GSTR-3B on the 22nd / 24th by state.
+ */
+export function periodInfo(period, { quarterly = false, stateCode = '' } = {}) {
+  const s = String(period || '');
+  let a; let b; let kind; let label;
+  if (isMonth(s)) {
+    const [y, m] = s.split('-').map(Number);
+    a = b = y * 12 + m - 1; kind = 'month';
+    label = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  } else if (/^\d{4}-Q[1-4]$/.test(s)) {
+    const fy = Number(s.slice(0, 4)); const q = Number(s.slice(6));
+    a = fy * 12 + 3 + 3 * (q - 1); b = a + 2; kind = 'quarter';
+    label = `Q${q} ${fy}-${String(fy + 1).slice(2)} (${MON[a % 12]}–${MON[b % 12]} ${Math.floor(b / 12)})`;
+  } else if (/^\d{4}-FY$/.test(s)) {
+    const fy = Number(s.slice(0, 4));
+    a = fy * 12 + 3; b = a + 11; kind = 'year';
+    label = `FY ${fy}-${String(fy + 1).slice(2)} (Apr ${fy} – Mar ${fy + 1})`;
+  } else throw new AppError('Choose a month (YYYY-MM), a quarter (YYYY-Q1…Q4) or a year (YYYY-FY)', 400);
+  const next = ym(b + 1);
+  const quarterEnd = (b % 12) % 3 === 2; // Jun, Sep, Dec, Mar
+  let due = { gstr1: null, gstr3b: null, iff: false, pmt06: null };
+  if (kind === 'month' && !quarterly) due = { gstr1: `${next}-11`, gstr3b: `${next}-20`, iff: false, pmt06: null };
+  else if (kind === 'month' && quarterly && !quarterEnd) due = { gstr1: `${next}-13`, gstr3b: null, iff: true, pmt06: `${next}-25` };
+  else if (kind === 'quarter' || (kind === 'month' && quarterly)) due = { gstr1: `${next}-13`, gstr3b: `${next}-${QRMP_22.has(stateCode) ? 22 : 24}`, iff: false, pmt06: null };
+  const dayBefore = new Date(Date.UTC(Math.floor(a / 12), a % 12, 0)).toISOString().slice(0, 10);
   return {
-    period, from: `${period}-01`, to: `${period}-${String(last).padStart(2, '0')}`,
-    fp: `${String(m).padStart(2, '0')}${y}`,
-    label: new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
-    due: { gstr1: `${next}-11`, gstr3b: `${next}-20` },
-    previous: m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`,
+    period: s, kind, label, from: `${ym(a)}-01`, to: `${ym(b)}-${String(lastDay(b)).padStart(2, '0')}`,
+    fp: `${String((b % 12) + 1).padStart(2, '0')}${Math.floor(b / 12)}`,
+    months: b - a + 1, fileable: kind !== 'year', due, dayBefore, quarterly,
+    previous: ym(a - 1),
   };
+}
+
+/** Monthly or quarterly (QRMP) filer, per firm. */
+function filingFrequency() {
+  const row = getDatabase().prepare("SELECT value FROM system_settings WHERE key = 'gst.filing_frequency'").get();
+  return row?.value === 'quarterly' ? 'quarterly' : 'monthly';
+}
+function periodOf(period, firm) {
+  return periodInfo(period, { quarterly: filingFrequency() === 'quarterly', stateCode: firm.stateCode });
 }
 
 const ddmmyyyy = (iso) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
@@ -209,8 +247,8 @@ function taxSplitSigned(gst, inter) {
 /* ───────────────────────── GSTR-1 ───────────────────────── */
 
 function buildGstr1(period) {
-  const p = periodInfo(period);
   const firm = company();
+  const p = periodOf(period, firm);
   const { sales, notes } = loadOutward(p, firm.stateCode);
   const warnings = [];
   const warn = (level, code, message, ref) => warnings.push({ level, code, message, ...(ref ? { ref } : {}) });
@@ -436,6 +474,13 @@ export function setOff(liability, credit) {
   return { used, cash: { ...L }, closingCredit: { ...C } };
 }
 
+/** The filed GSTR-3B (month or quarter) that ends the day before this period starts: its closing credit is brought forward. */
+function previousFiled3b(dayBefore) {
+  const rows = getDatabase().prepare("SELECT period FROM gst_return_filings WHERE return_type = 'GSTR3B' AND status = 'filed'").all();
+  const hit = rows.find((r) => { try { return periodInfo(r.period).to === dayBefore; } catch { return false; } });
+  return hit ? loadFiling('GSTR3B', hit.period) : null;
+}
+
 function loadFiling(type, period) {
   const row = getDatabase().prepare('SELECT * FROM gst_return_filings WHERE return_type = ? AND period = ?').get(type, period);
   if (!row) return null;
@@ -448,7 +493,7 @@ function loadFiling(type, period) {
 
 function buildGstr3b(period) {
   const g1 = buildGstr1(period);
-  const p = periodInfo(period);
+  const p = periodOf(period, g1.firm);
   const { bills, returns } = loadInward(p, g1.firm.stateCode);
   const warnings = [];
 
@@ -486,7 +531,7 @@ function buildGstr3b(period) {
 
   const liability = { igst: Math.max(0, n.iamt), cgst: Math.max(0, n.camt), sgst: Math.max(0, n.samt), cess: 0 };
   const filing = loadFiling('GSTR3B', period);
-  const previous = loadFiling('GSTR3B', p.previous);
+  const previous = previousFiled3b(p.dayBefore);
   const broughtForward = filing?.openingCredit || previous?.summary?.closingCredit || zeroHeads();
   const creditAvailable = Object.fromEntries(HEADS.map((h) => [h, r2((Number(broughtForward[h]) || 0) + Math.max(0, itc[h]))]));
   const settle = setOff(liability, creditAvailable);
@@ -568,11 +613,11 @@ export function read2b(json) {
 }
 
 function match2b(period, json) {
-  const p = periodInfo(period);
   const firm = company();
+  const p = periodOf(period, firm);
   const twoB = read2b(json);
-  // books: this month's bills and the two before (a supplier may file late)
-  const [y, m] = period.split('-').map(Number);
+  // books: this period's bills and the two months before (a supplier may file late)
+  const [y, m] = p.from.split('-').map(Number);
   const start = new Date(Date.UTC(y, m - 3, 1)).toISOString().slice(0, 10);
   const { bills } = loadInward({ ...p, from: start }, firm.stateCode);
   const books = bills.filter((b) => b.itc);
@@ -613,6 +658,93 @@ function match2b(period, json) {
   };
 }
 
+/* ───────────────────────── GSTR-2 (purchase register) ───────────────────────── */
+
+function buildGstr2(period) {
+  const firm = company();
+  const p = periodOf(period, firm);
+  const db = getDatabase();
+  const { bills, returns } = loadInward(p, firm.stateCode);
+  const dead = DEAD_SUPPLIER_BILL.map(() => '?').join(',');
+  const lines = db.prepare(`
+    SELECT i.bill_id AS billId, i.product_name AS name, COALESCE(NULLIF(TRIM(pr.hsn_code), ''), i.hsn_code) AS hsn, i.gst_percentage AS rate,
+           i.quantity AS qty, i.taxable_amount AS taxable, i.gst_amount AS gst, u.name AS unit
+    FROM supplier_bill_items i JOIN supplier_bills b ON b.id = i.bill_id
+    LEFT JOIN products pr ON pr.id = i.product_id LEFT JOIN units u ON u.id = pr.unit_id
+    WHERE substr(b.bill_date, 1, 10) BETWEEN ? AND ? AND LOWER(COALESCE(b.status, '')) NOT IN (${dead})
+  `).all(p.from, p.to, ...DEAD_SUPPLIER_BILL);
+  const retLines = db.prepare(`
+    SELECT i.return_id AS returnId, i.product_name AS name, COALESCE(NULLIF(TRIM(pr.hsn_code), ''), i.hsn_code) AS hsn, i.gst_percentage AS rate,
+           i.quantity AS qty, i.taxable_amount AS taxable, i.gst_amount AS gst, u.name AS unit
+    FROM purchase_return_items i JOIN purchase_returns r ON r.id = i.return_id
+    LEFT JOIN products pr ON pr.id = i.product_id LEFT JOIN units u ON u.id = pr.unit_id
+    WHERE substr(r.return_date, 1, 10) BETWEEN ? AND ? AND LOWER(COALESCE(r.status, '')) NOT IN (${dead})
+  `).all(p.from, p.to, ...DEAD_SUPPLIER_BILL);
+  const byBill = new Map();
+  for (const l of lines) { if (!byBill.has(l.billId)) byBill.set(l.billId, []); byBill.get(l.billId).push(l); }
+  const rates = (b) => {
+    const m = new Map();
+    for (const l of byBill.get(b.id) || []) {
+      const rt = Number(l.rate) || 0;
+      const cur = m.get(rt) || { rt, txval: 0, gst: 0 };
+      cur.txval = r2(cur.txval + (Number(l.taxable) || 0)); cur.gst = r2(cur.gst + (Number(l.gst) || 0)); m.set(rt, cur);
+    }
+    return [...m.values()].map((r) => ({ ...r, ...taxSplit(r.gst, b.inter) }));
+  };
+  const row = (b) => ({
+    id: b.id, billNumber: b.billNumber, invoiceNumber: b.invoiceNumber || '', date: String(b.date).slice(0, 10), supplierName: b.supplierName || '', gstin: b.gstin,
+    pos: b.inter ? (partyState(b.gstin, b.supplierState) || '') : firm.stateCode, inter: b.inter, itc: b.itc,
+    value: r2(b.total), taxable: b.taxable, igst: r2(b.igst), cgst: r2(b.cgst), sgst: r2(b.sgst), rates: rates(b),
+  });
+  const b2b = bills.filter((b) => b.itc).map(row);
+  const unregistered = bills.filter((b) => !b.itc).map(row);
+  const debitNotes = returns.map((r) => ({
+    number: r.number || r.returnNumber, date: String(r.date).slice(0, 10), supplierName: r.supplierName || '', gstin: r.gstin, registered: r.itc,
+    value: r2(r.total), taxable: r2(r.subtotal), igst: r2(r.igst), cgst: r2(r.cgst), sgst: r2(r.sgst),
+  }));
+  // HSN summary of purchases (debit notes subtract)
+  const hsn = new Map();
+  const interOf = new Map(bills.map((b) => [b.id, b.inter]));
+  const add = (l, inter, sign) => {
+    const code = String(l.hsn || '').trim(); const rt = Number(l.rate) || 0; const uqc = uqcOf(l.unit, code);
+    const key = `${code}|${rt}|${uqc}`;
+    const cur = hsn.get(key) || { hsn_sc: code, desc: String(l.name || '').slice(0, 30), uqc, rt, qty: 0, txval: 0, gi: 0, ga: 0 };
+    cur.qty = uqc === 'NA' ? 0 : r3(cur.qty + sign * (Number(l.qty) || 0));
+    cur.txval = r2(cur.txval + sign * (Number(l.taxable) || 0));
+    if (inter) cur.gi += sign * (Number(l.gst) || 0); else cur.ga += sign * (Number(l.gst) || 0);
+    hsn.set(key, cur);
+  };
+  for (const l of lines) add(l, interOf.get(l.billId), 1);
+  const retInter = new Map(returns.map((r) => [r.id, Number(r.igst) > 0.004]));
+  for (const l of retLines) add(l, retInter.get(l.returnId), -1);
+  const hsnRows = [...hsn.values()].map(({ gi, ga, ...r }) => { const t = taxSplitSigned(ga, false); return { ...r, iamt: r2(gi), camt: t.camt, samt: t.samt }; })
+    .filter((r) => Math.abs(r.txval) > 0.004).sort((x, y) => x.hsn_sc.localeCompare(y.hsn_sc) || x.rt - y.rt);
+  // party-wise
+  const party = new Map();
+  for (const b of [...b2b, ...unregistered]) {
+    const k = b.gstin || `~${b.supplierName}`;
+    const cur = party.get(k) || { gstin: b.gstin, supplierName: b.supplierName, bills: 0, value: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 };
+    cur.bills += 1; for (const f of ['value', 'taxable', 'igst', 'cgst', 'sgst']) cur[f] = r2(cur[f] + b[f]);
+    party.set(k, cur);
+  }
+  const sum = (rows, f) => r2(rows.reduce((t, r) => t + (Number(r[f]) || 0), 0));
+  const tot = (rows) => ({ count: rows.length, value: sum(rows, 'value'), taxable: sum(rows, 'taxable'), igst: sum(rows, 'igst'), cgst: sum(rows, 'cgst'), sgst: sum(rows, 'sgst') });
+  const t = { b2b: tot(b2b), unregistered: tot(unregistered), debitNotes: tot(debitNotes) };
+  t.net = { taxable: r2(t.b2b.taxable + t.unregistered.taxable - t.debitNotes.taxable), value: r2(t.b2b.value + t.unregistered.value - t.debitNotes.value) };
+  t.itc = { igst: r2(t.b2b.igst - sum(debitNotes.filter((d) => d.registered), 'igst')), cgst: r2(t.b2b.cgst - sum(debitNotes.filter((d) => d.registered), 'cgst')), sgst: r2(t.b2b.sgst - sum(debitNotes.filter((d) => d.registered), 'sgst')) };
+  const warnings = [];
+  for (const b of b2b) {
+    if (gstinStatus(b.gstin) !== 'ok') warnings.push({ level: 'error', code: 'supplier_gstin', message: `${b.billNumber} (${b.supplierName}): supplier GSTIN ${b.gstin} is not valid`, ref: b.billNumber });
+    if (!b.invoiceNumber) warnings.push({ level: 'warning', code: 'supplier_invoice', message: `${b.billNumber} (${b.supplierName}): supplier's invoice number is blank: it cannot be matched with GSTR-2B`, ref: b.billNumber });
+  }
+  for (const b of unregistered) if (!b.gstin) warnings.push({ level: 'info', code: 'no_gstin', message: `${b.billNumber} (${b.supplierName || 'supplier'}): no supplier GSTIN, so no input credit`, ref: b.billNumber });
+  return {
+    ...p, firm, b2b, unregistered, debitNotes, hsn: hsnRows,
+    partyWise: [...party.values()].sort((x, y) => y.value - x.value),
+    totals: t, warnings,
+  };
+}
+
 /* ───────────────────────── service ───────────────────────── */
 
 const canView = (actor) => authService.checkPermission(actor.permissions, 'finance.gst_returns.view');
@@ -628,7 +760,7 @@ export const gstReturnsService = {
   /** The year's months with their GSTR-1 / GSTR-3B status (for the overview). */
   overview(query, actor) {
     canView(actor);
-    const p = periodInfo(String(query.period || ''));
+    const p = periodOf(String(query.period || ''), company());
     const g1 = buildGstr1(p.period);
     const g3 = buildGstr3b(p.period);
     const filings = getDatabase().prepare('SELECT return_type, period, status, filed_on, arn FROM gst_return_filings ORDER BY period DESC LIMIT 60').all();
@@ -638,7 +770,20 @@ export const gstReturnsService = {
       gstr3b: { liability: g3.liability, itc: g3.itc.net, cash: g3.setOff.cash, closingCredit: g3.setOff.closingCredit, filing: withChange(loadFiling('GSTR3B', p.period), gstr3bFingerprint(g3)) },
       filings: filings.map((f) => ({ returnType: f.return_type, period: f.period, status: f.status, filedOn: f.filed_on, arn: f.arn })),
       today: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10),
+      filingFrequency: filingFrequency(),
     };
+  },
+
+  /** Purchase register for the period (Idea+ "GSTR-2"): registered (B2B), unregistered, debit notes, HSN, party-wise. */
+  gstr2(query, actor) { canView(actor); return buildGstr2(String(query.period || '')); },
+
+  settings(actor) { canView(actor); return { filingFrequency: filingFrequency() }; },
+  saveSettings(body, actor) {
+    authService.checkPermission(actor.permissions, 'finance.gst_returns.edit');
+    const v = body?.filingFrequency === 'quarterly' ? 'quarterly' : 'monthly';
+    getDatabase().prepare(`INSERT INTO system_settings (key, value, description, updated_at, updated_by) VALUES ('gst.filing_frequency', ?, 'GST returns: monthly or quarterly (QRMP) filer', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`).run(v, nowIso(), actor.user?.id || null);
+    return { filingFrequency: v };
   },
 
   /** Saves a month's return: filed (date, ARN) or back to draft; 3B also the credit brought forward and the cash paid. */
@@ -646,7 +791,7 @@ export const gstReturnsService = {
     authService.checkPermission(actor.permissions, 'finance.gst_returns.edit');
     const kind = String(type || '').toUpperCase();
     if (!['GSTR1', 'GSTR3B'].includes(kind)) throw new AppError('Return must be GSTR1 or GSTR3B', 400);
-    periodInfo(period);
+    if (!periodInfo(period).fileable) throw new AppError('A whole year is not a return: choose a month or a quarter', 400);
     const status = body?.status === 'filed' ? 'filed' : 'draft';
     const filedOn = body?.filedOn ? String(body.filedOn).slice(0, 10) : null;
     if (status === 'filed' && !/^\d{4}-\d{2}-\d{2}$/.test(filedOn || '')) throw new AppError('Enter the date the return was filed', 400);

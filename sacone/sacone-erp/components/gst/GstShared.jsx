@@ -14,19 +14,67 @@ export function defaultPeriod() {
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 }
 
-export function MonthPicker({ value, onChange }) {
-  const step = (d) => {
-    const [y, m] = value.split('-').map(Number);
-    const t = new Date(Date.UTC(y, m - 1 + d, 1));
-    onChange(t.toISOString().slice(0, 7));
+const MONTHS = [['04', 'Apr'], ['05', 'May'], ['06', 'Jun'], ['07', 'Jul'], ['08', 'Aug'], ['09', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec'], ['01', 'Jan'], ['02', 'Feb'], ['03', 'Mar']];
+/** Financial year (start year) a period belongs to. */
+export function fyOf(period) {
+  if (/-(Q[1-4]|FY)$/.test(period)) return Number(period.slice(0, 4));
+  const [y, m] = period.split('-').map(Number);
+  return m >= 4 ? y : y - 1;
+}
+export const periodKind = (period) => (/-FY$/.test(period) ? 'year' : /-Q[1-4]$/.test(period) ? 'quarter' : 'month');
+
+/** Idea+-style period choice: financial year, then a month, a quarter (Q1 = Apr–Jun) or the whole year. */
+export function PeriodPicker({ value, onChange }) {
+  const fy = fyOf(value);
+  const thisFy = fyOf(istToday().slice(0, 7));
+  const chip = (id, label, title) => {
+    const on = value === id;
+    return (
+      <button key={id} type="button" title={title} onClick={() => onChange(id)}
+        className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${on ? 'bg-slate-900 text-white shadow' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 hover:ring-slate-300'}`}>
+        {label}
+      </button>
+    );
+  };
+  const setFy = (y) => {
+    const k = periodKind(value);
+    if (k === 'year') onChange(`${y}-FY`);
+    else if (k === 'quarter') onChange(`${y}${value.slice(4)}`);
+    else { const mm = value.slice(5, 7); onChange(`${Number(mm) >= 4 ? y : y + 1}-${mm}`); }
   };
   return (
-    <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-      <button type="button" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" onClick={() => step(-1)} aria-label="Previous month">‹</button>
-      <input type="month" className="rounded-lg border-0 px-2 py-1 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-200" value={value} max={istToday().slice(0, 7)} onChange={(e) => e.target.value && onChange(e.target.value)} />
-      <button type="button" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" onClick={() => step(1)} aria-label="Next month">›</button>
+    <div className="no-print flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-2 shadow-sm">
+      <div className="flex items-center gap-1 rounded-xl bg-white px-1 py-0.5 ring-1 ring-slate-200">
+        <button type="button" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" onClick={() => setFy(fy - 1)} aria-label="Previous year">‹</button>
+        <span className="px-1 text-sm font-bold tabular-nums text-slate-800">FY {fy}-{String(fy + 1).slice(2)}</span>
+        <button type="button" className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={fy >= thisFy} onClick={() => setFy(fy + 1)} aria-label="Next year">›</button>
+      </div>
+      <div className="flex flex-wrap gap-1">{MONTHS.map(([mm, l]) => chip(`${Number(mm) >= 4 ? fy : fy + 1}-${mm}`, l))}</div>
+      <span className="mx-0.5 hidden h-6 w-px bg-slate-200 sm:block" />
+      <div className="flex flex-wrap gap-1">
+        {chip(`${fy}-Q1`, 'Q1', 'Apr–Jun')}{chip(`${fy}-Q2`, 'Q2', 'Jul–Sep')}{chip(`${fy}-Q3`, 'Q3', 'Oct–Dec')}{chip(`${fy}-Q4`, 'Q4', 'Jan–Mar')}
+        {chip(`${fy}-FY`, 'Yearly', 'Whole financial year (to view)')}
+      </div>
     </div>
   );
+}
+
+/** Links to the GST portal (it asks you to sign in). */
+export const PORTAL = {
+  returns: 'https://return.gst.gov.in/returns/auth/dashboard',
+  challan: 'https://payment.gst.gov.in/payment/',
+  searchGstin: 'https://services.gst.gov.in/services/searchtp',
+};
+export function PortalLink({ href, children }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer"
+      className="no-print inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
+      {children} <span className="text-slate-400">↗</span>
+    </a>
+  );
+}
+export function PrintButton() {
+  return <button type="button" className="btn-secondary no-print" onClick={() => window.print()} title="Print, or choose “Save as PDF” in the print window">🖨 Print / PDF</button>;
 }
 
 export function saveJson(obj, filename) {
@@ -112,12 +160,13 @@ export function FilingStatus({ filing, due, today }) {
       </span>
     );
   }
-  const late = today && due && today > due;
+  if (!due) return <Pill>Not a return period</Pill>;
+  const late = today && today > due;
   return <Pill tone={late ? 'red' : 'amber'}>{late ? `Overdue (due ${dmy(due)})` : `Due ${dmy(due)}`}</Pill>;
 }
 
 /** Mark the month's return filed (date + ARN) or undo; 3B also takes the credit brought forward and the cash paid. */
-export function FilingBox({ type, period, filing, canEdit, onSaved, extra, extraValue }) {
+export function FilingBox({ type, period, filing, canEdit, onSaved, extra, extraValue, fileable = true }) {
   const [filedOn, setFiledOn] = useState(filing?.filedOn || istToday());
   const [arn, setArn] = useState(filing?.arn || '');
   const [busy, setBusy] = useState(false);
@@ -129,10 +178,10 @@ export function FilingBox({ type, period, filing, canEdit, onSaved, extra, extra
       onSaved?.();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
-  if (!canEdit) return null;
+  if (!canEdit || !fileable) return null;
   const filed = filing?.status === 'filed';
   return (
-    <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-4">
+    <div className="no-print rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-4">
       <div className="mb-3 flex items-center justify-between">
         <div className="text-sm font-bold text-slate-800">After filing on the GST portal</div>
         {filed ? <Pill tone="green">✓ Marked filed</Pill> : null}
