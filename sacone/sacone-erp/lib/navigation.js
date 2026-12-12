@@ -149,6 +149,16 @@ export const ERP_MODULES = [
     placeholder: false,
   },
   {
+    id: 'gst',
+    section: 'business',
+    label: 'GST Returns',
+    description: 'GSTR-1 and GSTR-3B from your bills, JSON for the GST portal, GSTR-2B matching, filing notes',
+    href: '/business/gst',
+    permission: 'finance.gst_returns.view',
+    icon: '🧾',
+    placeholder: false,
+  },
+  {
     id: 'commissions',
     section: 'business',
     label: 'Sales Agents & Commissions',

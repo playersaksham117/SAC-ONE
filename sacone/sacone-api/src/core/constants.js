@@ -152,6 +152,7 @@ export const DEFAULT_ROLES = [
       'reports.reports.view', 'reports.ceo_dashboard.view',
       'finance.ledger.view', 'finance.ledger.create', 'finance.ledger.edit',
       'finance.bank_import.view', 'finance.bank_import.create', 'finance.bank_import.edit', 'finance.bank_import.approve',
+      'finance.gst_returns.view', 'finance.gst_returns.edit',
       'pos.sales.view', 'sales.orders.view',
       'sales.agents.view', 'sales.commissions.view', 'sales.commission_payments.view', 'sales.commission_reports.view',
       'purchases.orders.view', 'purchases.bills.view', 'purchases.reports.view',
@@ -313,6 +314,8 @@ export const MODULE_DEFINITIONS = [
     features: [
       { code: 'ledger', name: 'Finance', actions: ['view', 'create', 'edit', 'delete', 'approve'] },
       { code: 'bank_import', name: 'Bank Statement Import', actions: ['view', 'create', 'edit', 'approve'] },
+      // view = GSTR-1 / GSTR-3B / 2B match and the JSON for the portal; edit = mark a month's return filed
+      { code: 'gst_returns', name: 'GST Returns', actions: ['view', 'edit'] },
     ],
   },
   {

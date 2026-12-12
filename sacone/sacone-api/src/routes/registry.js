@@ -5,6 +5,7 @@
 import authRouter, { companyRouter, userRouter, roleRouter, auditRouter, firmRouter } from './index.js';
 import { categoryRouter, subCategoryRouter, brandRouter, unitRouter, productRouter } from './products.js';
 import { inventoryRouter } from './inventory.js';
+import { gstRouter } from './gst.js';
 import { warehouseRouter } from './warehouse.js';
 import { noteRouter } from './notes.js';
 import { posRouter, customerRouter, settingsRouter, supplierRouter, warrantyRouter } from './pos.js';
@@ -49,6 +50,7 @@ export const ROUTES = [
   ['/api/units', unitRouter],
   ['/api/products', productRouter],
   ['/api/inventory', inventoryRouter],
+  ['/api/gst', gstRouter],
   ['/api/opening-balances', openingBalanceRouter],
   ['/api/warehouses', warehouseRouter],
 
