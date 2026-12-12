@@ -1,5 +1,14 @@
 import { getDatabase } from '../../database/connection.js';
 
+/**
+ * What a sale line cost (before GST): the cost typed on the bill line, else quantity × the item's
+ * purchase price. A line with neither has no known cost, so it is counted at its own sale value:
+ * zero profit, never its whole price as profit.
+ */
+const LINE_COST = `(CASE WHEN COALESCE(i.cost_amount, 0) > 0 THEN i.cost_amount
+  WHEN COALESCE(p.purchase_price, 0) > 0 THEN i.quantity * p.purchase_price
+  ELSE i.taxable_amount END)`;
+
 function num(v) {
   return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
 }
@@ -282,7 +291,7 @@ export class CeoDashboardRepository {
     const row = getDatabase().prepare(`
       SELECT
         COALESCE(SUM(i.taxable_amount), 0) as revenue,
-        COALESCE(SUM(i.quantity * COALESCE(p.purchase_price, 0)), 0) as cogs,
+        COALESCE(SUM(${LINE_COST}), 0) as cogs,
         COALESCE(SUM(i.discount_amount), 0) as discount_total
       FROM pos_sale_items i
       INNER JOIN pos_sales s ON s.id = i.sale_id
@@ -302,7 +311,7 @@ export class CeoDashboardRepository {
       grossMarginPercent: margin,
       discountTotal: num(row?.discount_total),
       costingMethod: 'purchase_price',
-      costingNote: 'Estimated COGS uses current products.purchase_price (configured costing method). Not historical FIFO/WAC.',
+      costingNote: 'Estimated COGS uses the cost typed on the bill line, else current products.purchase_price. Lines with no cost count at their sale value (zero profit). Not historical FIFO/WAC.',
     };
   }
 
@@ -888,7 +897,7 @@ export class CeoDashboardRepository {
         s.taxable_amount,
         (s.item_discount_total + s.invoice_discount) as discount_amount,
         COALESCE(SUM(i.taxable_amount), 0) as net_revenue,
-        COALESCE(SUM(i.quantity * COALESCE(p.purchase_price, 0)), 0) as product_cost,
+        COALESCE(SUM(${LINE_COST}), 0) as product_cost,
         COALESCE(SUM(i.discount_amount), 0) as item_discount
       FROM pos_sales s
       LEFT JOIN customers c ON c.id = s.customer_id
@@ -963,7 +972,7 @@ export class CeoDashboardRepository {
         i.unit_price,
         i.discount_amount,
         i.taxable_amount as net_revenue,
-        (i.quantity * COALESCE(p.purchase_price, 0)) as product_cost,
+        ${LINE_COST} as product_cost,
         i.line_total
       FROM pos_sale_items i
       INNER JOIN pos_sales s ON s.id = i.sale_id
@@ -1041,7 +1050,7 @@ export class CeoDashboardRepository {
 
     const profitRows = getDatabase().prepare(`
       SELECT strftime('${fmt}', s.created_at) as period,
-             COALESCE(SUM(i.taxable_amount), 0) - COALESCE(SUM(i.quantity * COALESCE(p.purchase_price, 0)), 0) as profit
+             COALESCE(SUM(i.taxable_amount), 0) - COALESCE(SUM(${LINE_COST}), 0) as profit
       FROM pos_sale_items i
       INNER JOIN pos_sales s ON s.id = i.sale_id
       LEFT JOIN products p ON p.id = i.product_id
@@ -1206,7 +1215,7 @@ export class CeoDashboardRepository {
         COALESCE(SUM(i.quantity), 0) as qty_sold,
         COALESCE(SUM(i.line_total), 0) as revenue,
         COALESCE(SUM(i.taxable_amount), 0) as net_revenue,
-        COALESCE(SUM(i.quantity * COALESCE(p.purchase_price, 0)), 0) as cogs
+        COALESCE(SUM(${LINE_COST}), 0) as cogs
       FROM pos_sale_items i
       INNER JOIN pos_sales s ON s.id = i.sale_id
       LEFT JOIN products p ON p.id = i.product_id
@@ -1353,7 +1362,7 @@ export class CeoDashboardRepository {
         c.name,
         COUNT(DISTINCT s.id) as invoice_count,
         COALESCE(SUM(i.taxable_amount), 0) as revenue,
-        COALESCE(SUM(i.quantity * COALESCE(p.purchase_price, 0)), 0) as cogs
+        COALESCE(SUM(${LINE_COST}), 0) as cogs
       FROM pos_sale_items i
       INNER JOIN pos_sales s ON s.id = i.sale_id
       INNER JOIN customers c ON c.id = s.customer_id
@@ -1526,7 +1535,7 @@ export class CeoDashboardRepository {
         WHERE s.status != 'voided'
           AND s.created_at >= datetime('now', '-30 days')
         GROUP BY s.id
-        HAVING SUM(i.taxable_amount) - SUM(i.quantity * COALESCE(p.purchase_price, 0)) < -0.01
+        HAVING SUM(i.taxable_amount) - SUM(${LINE_COST}) < -0.01
       )
     `).get()?.count || 0;
 
@@ -1534,7 +1543,7 @@ export class CeoDashboardRepository {
       SELECT COUNT(*) as count FROM (
         SELECT s.id,
                SUM(i.taxable_amount) as rev,
-               SUM(i.quantity * COALESCE(p.purchase_price, 0)) as cogs
+               SUM(${LINE_COST}) as cogs
         FROM pos_sales s
         INNER JOIN pos_sale_items i ON i.sale_id = s.id
         LEFT JOIN products p ON p.id = i.product_id

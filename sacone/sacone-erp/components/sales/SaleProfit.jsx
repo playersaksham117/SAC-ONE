@@ -199,12 +199,12 @@ export default function SaleProfit() {
 
           {t.serviceCostMissing > 0 && (
             <p className="rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-900">
-              {t.serviceCostMissing} service line(s) have no job cost yet, so their whole sale value shows as profit. Open the sale (▸) and type what the job cost you — labour, parts, travel, sub-contractor — next to the line.
+              {t.serviceCostMissing} service line(s) have no job cost yet, so they are counted at zero profit. Open the sale (▸) and type what the job cost you — labour, parts, travel, sub-contractor — next to the line.
             </p>
           )}
           {(t.missingCostLines > 0 || t.masterPriceLines > 0) && (
             <p className="rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-900">
-              {t.missingCostLines > 0 && <>{t.missingCostLines} item line(s) have no purchase rate and no Product Master purchase price, so their cost is taken as ₹0 (marked “no cost”). </>}
+              {t.missingCostLines > 0 && <>{t.missingCostLines} item line(s) have no purchase rate and no Product Master purchase price, so they are counted at zero profit, not their whole price (marked “no cost”). Set the purchase price in Products to see their real profit. </>}
               {t.masterPriceLines > 0 && <>{t.masterPriceLines} line(s) had no purchase bill up to the sale date, so the Product Master purchase price is used (marked “master”).</>}
             </p>
           )}
