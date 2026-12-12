@@ -144,6 +144,17 @@ test('GSTR-1 sorts every bill of the month into its section', () => {
   assert.ok(g.warnings.some((w) => w.code === 'gstin_invalid' && w.ref === 'SE/0002/26-27'));
 });
 
+test('HSN comes from the item in Products, as edited now, not the code typed on the bill', () => {
+  const db = getDatabase();
+  db.prepare("UPDATE pos_sale_items SET hsn_code = '853950' WHERE sale_id = (SELECT id FROM pos_sales WHERE invoice_number = 'SE/0003/26-27')").run();
+  db.prepare("UPDATE products SET hsn_code = '85395200' WHERE id = 'prod-1'").run();
+  const g = gstReturnsService.gstr1({ period: P }, owner);
+  assert.ok(!g.hsnB2c.some((r) => r.hsn_sc === '853950' || r.hsn_sc === '8539'));
+  assert.ok(g.hsnB2c.some((r) => r.hsn_sc === '85395200'));
+  db.prepare("UPDATE products SET hsn_code = '8539' WHERE id = 'prod-1'").run();
+  db.prepare("UPDATE pos_sale_items SET hsn_code = '8539' WHERE sale_id = (SELECT id FROM pos_sales WHERE invoice_number = 'SE/0003/26-27')").run();
+});
+
 test('GSTR-1 portal JSON has the upload layout', () => {
   const j = gstReturnsService.gstr1Json({ period: P }, owner);
   assert.equal(j.gstin, '03AKGPA2291M1ZC');

@@ -136,7 +136,7 @@ function loadOutward(p, firmState) {
     ORDER BY date, s.invoice_number
   `).all(p.from, p.to);
   const items = db.prepare(`
-    SELECT i.sale_id AS saleId, i.product_name AS name, i.hsn_code AS hsn, i.gst_percentage AS rate, i.quantity AS qty,
+    SELECT i.sale_id AS saleId, i.product_name AS name, COALESCE(NULLIF(TRIM(pr.hsn_code), ''), i.hsn_code) AS hsn, i.gst_percentage AS rate, i.quantity AS qty,
            i.taxable_amount AS taxable, i.gst_amount AS gst, u.name AS unit
     FROM pos_sale_items i JOIN pos_sales s ON s.id = i.sale_id
     LEFT JOIN products pr ON pr.id = i.product_id LEFT JOIN units u ON u.id = pr.unit_id
@@ -159,7 +159,7 @@ function loadOutward(p, firmState) {
     ORDER BY date, r.note_number
   `).all(p.from, p.to);
   const noteItems = db.prepare(`
-    SELECT ri.return_id AS returnId, si.product_name AS name, si.hsn_code AS hsn, ri.gst_percentage AS rate, ri.quantity AS qty,
+    SELECT ri.return_id AS returnId, si.product_name AS name, COALESCE(NULLIF(TRIM(pr.hsn_code), ''), si.hsn_code) AS hsn, ri.gst_percentage AS rate, ri.quantity AS qty,
            ri.taxable_amount AS taxable, ri.gst_amount AS gst, u.name AS unit
     FROM pos_sales_return_items ri JOIN pos_sales_returns r ON r.id = ri.return_id
     LEFT JOIN pos_sale_items si ON si.id = ri.sale_item_id
@@ -240,8 +240,8 @@ function buildGstr1(period) {
   const checkLines = (doc, lines) => {
     for (const l of lines) {
       const code = String(l.hsn || '').trim();
-      if (!code) warn('error', 'hsn_missing', `${doc}: “${l.name}” has no HSN / SAC code`, doc);
-      else if (!/^\d{4}$|^\d{6}$|^\d{8}$/.test(code)) warn('error', 'hsn_digits', `${doc}: “${l.name}” HSN ${code} must be 4, 6 or 8 digits`, doc);
+      if (!code) warn('error', 'hsn_missing', `${doc}: “${l.name}” has no HSN / SAC code: set it in Products`, doc);
+      else if (!/^\d{4}$|^\d{6}$|^\d{8}$/.test(code)) warn('error', 'hsn_digits', `${doc}: “${l.name}” HSN ${code} must be 4, 6 or 8 digits: correct it in Products`, doc);
     }
   };
 
