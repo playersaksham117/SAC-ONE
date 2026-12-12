@@ -32,7 +32,9 @@ interface CartState {
   add: (p: Product, qty?: number, opts?: { newLine?: boolean; after?: string }) => void;
   /** key = lineKey(line); a product's first line is keyed by its productId. */
   setQty: (key: string, qty: number) => void;
-  updateLine: (key: string, patch: Partial<Pick<CartLine, 'unitPrice' | 'discountAmount' | 'serialNumbers' | 'shortDescription' | 'costAmount' | 'batchNumber'>>) => void;
+  updateLine: (key: string, patch: Partial<Pick<CartLine, 'unitPrice' | 'discountAmount' | 'serialNumbers' | 'shortDescription' | 'costAmount' | 'batchNumber' | 'skuOnly'>>) => void;
+  /** Print every line as its SKU only (on) or by name again (off). */
+  setSkuOnlyAll: (on: boolean) => void;
   remove: (key: string) => void;
   /** Put the lines back as they were (undo of a triple tap's first two taps). */
   restoreLines: (lines: CartLine[]) => void;
@@ -78,7 +80,7 @@ export const useCart = create<CartState>()(
           lines: q.totals.lines.map((l) => ({
             productId: l.productId, name: l.name, sku: l.sku, barcode: l.barcode, hsn: l.hsn, unit: l.unit,
             quantity: l.quantity, unitPrice: l.unitPrice, listPrice: l.listPrice ?? l.unitPrice, discountAmount: l.discountAmount, gstRate: l.gstRate,
-            shortDescription: l.shortDescription ?? null, itemType: l.itemType,
+            shortDescription: l.shortDescription ?? null, itemType: l.itemType, ...(l.skuOnly ? { skuOnly: true } : {}),
           })),
           customerId: q.customer?.id ?? null,
           invoiceDiscount: q.totals.invoiceDiscount,
@@ -125,6 +127,10 @@ export const useCart = create<CartState>()(
 
       updateLine(key, patch) {
         set((s) => ({ lines: s.lines.map((l) => (lineKey(l) === key ? { ...l, ...patch } : l)) }));
+      },
+
+      setSkuOnlyAll(on) {
+        set((s) => ({ lines: s.lines.map((l) => ({ ...l, skuOnly: on })) }));
       },
 
       remove(key) {

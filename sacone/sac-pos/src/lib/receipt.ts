@@ -103,6 +103,12 @@ function paymentRows(sale: Sale) {
   return pays + change + notes;
 }
 
+type PrintLine = Pick<Sale['totals']['lines'][number], 'name' | 'sku' | 'shortDescription' | 'skuOnly'>;
+/** The item as printed: its SKU alone when the line is set to "SKU only" (and has one). */
+export const printName = (l: PrintLine) => (l.skuOnly && l.sku?.trim() ? l.sku.trim() : l.name);
+/** The short description, left off a "SKU only" line. */
+const printDesc = (l: PrintLine) => (l.skuOnly && l.sku?.trim() ? null : l.shortDescription);
+
 /* ───────────── thermal receipt (58 / 80 mm) ───────────── */
 
 function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCode: string | undefined, size: '58mm' | '80mm', invoice: InvoiceSettings = {}) {
@@ -110,9 +116,9 @@ function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const narrow = size === '58mm';
   const quick = isQuick(sale);
   const rows = quick ? t.lines.map((l) => `
-    <tr><td colspan="2" class="name">${esc(l.name)}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
+    <tr><td colspan="2" class="name">${esc(printName(l))}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
     <tr><td>${formatQty(l.quantity)} × ${formatMoney(inclRate(l))}${inclDisc(l) ? ` −${formatMoney(inclDisc(l))}` : ''}</td><td class="r">${formatMoney(l.lineTotal)}</td></tr>`).join('') : t.lines.map((l) => `
-    <tr><td colspan="3" class="name">${esc(l.name)}${l.hsn && !narrow ? ` <span class="muted">HSN ${esc(l.hsn)}</span>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
+    <tr><td colspan="3" class="name">${esc(printName(l))}${l.hsn && !narrow ? ` <span class="muted">HSN ${esc(l.hsn)}</span>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
     <tr><td>${formatQty(l.quantity)} × ${formatMoney(l.unitPrice)}${l.discountAmount ? ` −${formatMoney(l.discountAmount)}` : ''}</td>
         <td class="muted">${l.gstRate}%</td><td class="r">${formatMoney(l.lineTotal)}</td></tr>`).join('');
 
@@ -175,7 +181,7 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
   const rows = quick ? t.lines.map((l, i) => `
     <tr>
       <td class="c">${i + 1}</td>
-      <td>${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
+      <td>${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
       <td class="r">${formatQty(l.quantity)} ${esc(l.unit || '')}</td>
       <td class="r">${formatMoney(inclRate(l))}</td>
       ${anyDiscount ? `<td class="r">${inclDisc(l) ? formatMoney(inclDisc(l)) : '—'}</td>` : ''}
@@ -183,7 +189,7 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
     </tr>`).join('') : t.lines.map((l, i) => `
     <tr>
       <td class="c">${i + 1}</td>
-      <td>${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${l.hsn ? `<div class="muted">HSN ${esc(l.hsn)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
+      <td>${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${l.hsn ? `<div class="muted">HSN ${esc(l.hsn)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
       <td class="r">${formatQty(l.quantity)} ${esc(l.unit || '')}</td>
       <td class="r">${formatMoney(l.unitPrice)}</td>
       ${anyDiscount ? `<td class="r">${l.discountAmount ? formatMoney(l.discountAmount) : '—'}</td>` : ''}
@@ -429,7 +435,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const tr = sale.transport || {};
   const cols = '<colgroup><col style="width:4%"><col style="width:17%"><col style="width:7%"><col style="width:7%"><col style="width:5%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:8%"><col style="width:3.5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:7%"></colgroup>';
   const rows = lines.map((l, i) => `<tr>
-      <td class="c">${i + 1}</td><td class="b">${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
+      <td class="c">${i + 1}</td><td class="b">${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
       <td class="r">${l.quantity.toFixed(3)}</td><td>${esc(l.unit || '')}</td><td class="r b">${n2(l.unitPrice)}</td>
       <td class="r b">${n2(l.gross)}</td><td class="r">${blank(l.disc)}</td><td class="r b">${n2(l.taxableAmount)}</td>
       <td class="r">${l.sgst ? l.gstRate / 2 : ''}</td><td class="r">${blank(l.sgst)}</td>
@@ -443,7 +449,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const qDisc = quick && lines.some(inclDisc);
   const qCols = `<colgroup><col style="width:5%"><col style="width:${qDisc ? 39 : 47}%"><col style="width:9%"><col style="width:9%"><col style="width:6%"><col style="width:11%">${qDisc ? '<col style="width:8%">' : ''}<col style="width:13%"></colgroup>`;
   const qRows = lines.map((l, i) => `<tr>
-      <td class="c">${i + 1}</td><td class="b">${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
+      <td class="c">${i + 1}</td><td class="b">${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
       <td class="r">${l.quantity.toFixed(3)}</td><td>${esc(l.unit || '')}</td><td class="r b">${n2(inclRate(l))}</td>
       ${qDisc ? `<td class="r">${blank(inclDisc(l))}</td>` : ''}<td class="r b">${n2(l.lineTotal)}</td></tr>`).join('');
   const qTotal = r2(lines.reduce((x, l) => x + l.lineTotal, 0));

@@ -48,7 +48,7 @@ export interface WhatsAppBill {
   number: string;
   createdAt: string;
   customer: { name?: string | null } | null;
-  totals: { lines: { name: string; quantity: number; unit?: string | null; lineTotal: number }[]; grandTotal: number };
+  totals: { lines: { name: string; sku?: string | null; skuOnly?: boolean; quantity: number; unit?: string | null; lineTotal: number }[]; grandTotal: number };
   amountPaid?: number;
   amountDue?: number;
 }
@@ -59,7 +59,7 @@ export interface WhatsAppBill {
  */
 export function invoiceWhatsAppText(bill: WhatsAppBill, shopName?: string | null): string {
   const lines = bill.totals.lines.map((l, i) =>
-    `${i + 1}. ${cleanText(l.name, 60)}\n    Qty ${qtyText(l.quantity)}${l.unit ? ` ${cleanText(l.unit, 10)}` : ''} | Amt ${formatMoney(l.lineTotal)}`);
+    `${i + 1}. ${cleanText(l.skuOnly && l.sku?.trim() ? l.sku : l.name, 60)}\n    Qty ${qtyText(l.quantity)}${l.unit ? ` ${cleanText(l.unit, 10)}` : ''} | Amt ${formatMoney(l.lineTotal)}`);
   const due = Number(bill.amountDue) || 0;
   return [
     shopName ? `*${cleanText(shopName, 60)}*` : null,

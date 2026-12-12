@@ -82,6 +82,8 @@ export interface CartLine {
   /** What this line cost us to provide (services: this job), ₹ before GST for the whole line. */
   costAmount?: number | null;
   itemType?: 'goods' | 'service';
+  /** Print the item code (SKU) in place of its name (and short description) on this bill. */
+  skuOnly?: boolean;
 }
 
 export interface ComputedLine extends CartLine {

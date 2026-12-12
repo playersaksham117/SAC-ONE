@@ -61,6 +61,29 @@ function quickLineAmount(line: CartLine, quick: boolean): number {
     : line.unitPrice * line.quantity - line.discountAmount;
 }
 
+/** Small pill switch: print this line (or every line) as its SKU only. */
+function SkuPill({ on, label, onPress, hint, testID }: { on: boolean; label: string; onPress: () => void; hint: string; testID?: string }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={hint}
+      testID={testID}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 4, height: 26, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1,
+        borderColor: on ? colors.primary : colors.border,
+        backgroundColor: on ? colors.primary : pressed ? colors.primarySoft : colors.surface,
+        opacity: pressed ? 0.85 : 1,
+      })}
+    >
+      <Ionicons name={on ? 'checkmark-circle' : 'barcode-outline'} size={14} color={on ? '#fff' : colors.textMuted} />
+      <Text style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.5, color: on ? '#fff' : colors.textMuted }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 export function LineRow({ line, canOverride, canCost, quick = false }: { line: CartLine; canOverride: boolean; canCost: boolean; quick?: boolean }) {
   const { setQty, updateLine } = useCart.getState();
   const [open, setOpen] = useState(false);
@@ -78,11 +101,20 @@ export function LineRow({ line, canOverride, canCost, quick = false }: { line: C
   const listRate = quick ? inclGst(line.listPrice, line.gstRate) : line.listPrice;
   const discount = quick ? inclGst(line.discountAmount, line.gstRate) : line.discountAmount;
   const lineGross = quickLineAmount(line, quick);
+  const hasSku = Boolean(line.sku?.trim());
+  const skuOnly = Boolean(line.skuOnly) && hasSku;
   return (
     <Card style={{ marginBottom: space.sm, padding: space.md }}>
       <Row style={{ alignItems: 'flex-start' }}>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontWeight: '700', fontSize: font.md, color: colors.text }} numberOfLines={2}>{line.name}</Text>
+          <Text style={{ fontWeight: '700', fontSize: font.md, color: skuOnly ? colors.textMuted : colors.text }} numberOfLines={2}>{line.name}</Text>
+          {skuOnly ? (
+            <Row gap={6} style={{ marginTop: 4, alignSelf: 'flex-start', backgroundColor: colors.primarySoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Ionicons name="print-outline" size={13} color={colors.primary} />
+              <Text style={{ fontSize: font.xs, color: colors.primary, fontWeight: '600' }}>Prints as</Text>
+              <Text style={{ fontSize: font.xs, color: colors.primaryDark, fontWeight: '800', fontFamily: 'monospace' }} numberOfLines={1}>{line.sku.trim()}</Text>
+            </Row>
+          ) : null}
           <Text style={{ color: colors.textMuted, fontSize: font.xs, marginTop: 2 }}>
             {formatMoney(rate)} × {formatQty(line.quantity)} {line.unit}{quick ? ' · incl. GST' : ` · GST ${line.gstRate}%`} · Retail {formatMoney(listRate)}
           </Text>
@@ -91,7 +123,18 @@ export function LineRow({ line, canOverride, canCost, quick = false }: { line: C
           {!detailsOpen && line.shortDescription ? <Text style={{ color: colors.textMuted, fontSize: font.xs, marginTop: 2 }} numberOfLines={2}>{line.shortDescription}</Text> : null}
           {!detailsOpen && canCost && line.costAmount != null ? <Text style={{ color: colors.textFaint, fontSize: font.xs }}>Cost to us {formatMoney(line.costAmount)}</Text> : null}
         </View>
-        <Text style={{ fontWeight: '800', fontSize: font.md, color: colors.text }}>{formatMoney(lineGross)}</Text>
+        <View style={{ alignItems: 'flex-end', gap: 6 }}>
+          <Text style={{ fontWeight: '800', fontSize: font.md, color: colors.text }}>{formatMoney(lineGross)}</Text>
+          {hasSku ? (
+            <SkuPill
+              on={skuOnly}
+              label="SKU"
+              hint={skuOnly ? `Print ${line.name} by name` : `Print ${line.name} as SKU ${line.sku} only`}
+              onPress={() => updateLine(lineKey(line), { skuOnly: !skuOnly })}
+              testID={`sku-only-${lineKey(line)}`}
+            />
+          ) : null}
+        </View>
       </Row>
       <Row style={{ marginTop: space.sm, justifyContent: 'space-between', flexWrap: 'wrap', rowGap: space.sm }}>
         <Stepper value={line.quantity} onChange={(v) => setQty(lineKey(line), v)} />
@@ -228,6 +271,10 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
   const quickItems = round2(lines.reduce((s, l) => s + quickLineAmount(l, true), 0));
   const quickBillDiscount = billDiscountInclGst(invoiceDiscount, lines);
   const quickRoundOff = round2(totals.grandTotal - (quickItems - quickBillDiscount));
+  const setSkuOnlyAll = useCart((s) => s.setSkuOnlyAll);
+  const skuLines = lines.filter((l) => l.sku?.trim());
+  const skuOn = skuLines.filter((l) => l.skuOnly).length;
+  const allSku = skuLines.length > 0 && skuOn === skuLines.length;
 
   const save = () => {
     try {
@@ -323,7 +370,19 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
           ) : null}
         </Card>
 
-        <SectionTitle>Items</SectionTitle>
+        <SectionTitle
+          right={skuLines.length ? (
+            <SkuPill
+              on={allSku}
+              label={allSku ? 'ALL AS SKU' : skuOn ? `SKU ${skuOn}/${skuLines.length}` : 'ALL AS SKU'}
+              hint={allSku ? 'Print every item by name' : 'Print every item as its SKU only'}
+              onPress={() => setSkuOnlyAll(!allSku)}
+              testID="sku-only-all"
+            />
+          ) : null}
+        >
+          Items
+        </SectionTitle>
         {lines.map((l) => <LineRow key={lineKey(l)} line={l} canOverride={canOverride} canCost={canCost} quick={quick} />)}
 
         <SectionTitle>Bill</SectionTitle>
