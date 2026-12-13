@@ -336,3 +336,27 @@ test('cash in hand: opening balance of the cash accounts, then each day in and o
   assert.equal(ownerInsights.cashBook({ mode: 'cash', from: '2026-06-15', to: '2026-06-15', firmId: 'c1' }).days[0].out.own, undefined);
   assert.throws(() => ownerInsights.cashBook({ from: '2020-01-01', to: '2026-01-01' }), /two years/);
 });
+
+test('cash start: from a chosen day with the owner\'s opening (ERP openings and earlier days ignored)', () => {
+  const all = ownerInsights.cashBook({ mode: 'cash', from: '2026-06-01', to: '2026-06-30', firmId: 'c1' });
+  const june = all.days.filter((d) => d.inTotal || d.outTotal);
+  assert.ok(june.length >= 2);
+  const startDay = june[1].day;
+  ownerInsights.saveCashStart({ date: startDay, opening: { cash: 0 } });
+  const b = ownerInsights.cashBook({ mode: 'cash', from: '2026-06-01', to: '2026-06-30', firmId: 'c1' });
+  assert.equal(b.opening, 0);
+  assert.ok(b.days.filter((d) => d.day < startDay).every((d) => !d.inTotal && !d.outTotal && d.closing === 0));
+  const counted = june.filter((d) => d.day >= startDay).reduce((s, d) => s + d.inTotal - d.outTotal, 0);
+  assert.equal(b.closing, Math.round(counted * 100) / 100);
+  // an opening amount goes in on the start day (all-firms view)
+  ownerInsights.saveCashStart({ date: startDay, opening: { cash: 1000 } });
+  const a = ownerInsights.cashBook({ mode: 'cash', from: startDay, to: startDay });
+  assert.equal(a.days[0].in.opening, 1000);
+  assert.equal(a.opening, 0);
+  const july = () => ownerInsights.cashBook({ mode: 'cash', from: '2026-07-01', to: '2026-07-01' }).opening;
+  const withOpening = july();
+  ownerInsights.saveCashStart({ date: startDay, opening: { cash: 0 } });
+  assert.equal(Math.round((withOpening - july()) * 100) / 100, 1000);
+  ownerInsights.saveCashStart({ date: null });
+  assert.equal(ownerInsights.cashStart(), null);
+});

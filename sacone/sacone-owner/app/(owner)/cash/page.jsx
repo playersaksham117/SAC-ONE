@@ -77,6 +77,7 @@ export default function CashPage() {
 
       {data && (
         <>
+          <StartBar start={data.start} onSaved={() => setTick((n) => n + 1)} />
           <section className="mb-4 rounded-2xl p-5 text-white shadow-sm" style={{ background: `linear-gradient(135deg, ${color}, #0f172a)` }}>
             <div className="text-sm opacity-80">{label} in hand now · {showDate(data.inHand.asOf)}</div>
             <div className={`mt-1 text-4xl font-bold tabular-nums ${data.inHand.total < 0 ? 'text-rose-200' : ''}`}>{rupees(data.inHand.total)}</div>
@@ -84,6 +85,9 @@ export default function CashPage() {
               {data.inHand.firms.map((x) => <span key={x.firmId}>{x.name}: <b className="tabular-nums">{rupees(x.balance)}</b></span>)}
               {data.inHand.own ? <span>My entries: <b className="tabular-nums">{rupees(data.inHand.own)}</b></span> : null}
             </div>
+            {data.start && data.inHand.asOf < data.start.date && (
+              <p className="mt-2 text-xs opacity-80">Counting starts on {showDate(data.start.date)}; until then this stays at the opening.</p>
+            )}
             {data.inHand.total < 0 && (
               <p className="mt-2 text-xs opacity-80">Below zero: more went out than the ERP shows coming in. Set the opening balance of the {label.toLowerCase()} account in the ERP (Cash &amp; Bank accounts), or add a &ldquo;{label} Income&rdquo; entry.</p>
             )}
@@ -154,9 +158,53 @@ export default function CashPage() {
             </table>
           </div>
           <p className="mt-3 text-xs text-slate-400">
-            Starts from the opening balances of the ERP&apos;s {label.toLowerCase()} accounts, then sales, receipts, refunds, supplier and commission payments and transfers from the ERP. In &ldquo;All firms&rdquo;, your own entries in categories starting with &ldquo;{label}&rdquo; (e.g. {label} Income, {label} Expense) count too.
+            {data.start ? `Starts on ${showDate(data.start.date)} with your opening (earlier days and the ERP accounts' opening balances are not counted), then sales` : <>Starts from the opening balances of the ERP&apos;s {label.toLowerCase()} accounts, then sales</>}, receipts, refunds, supplier and commission payments and transfers from the ERP. In &ldquo;All firms&rdquo;, your own entries in categories starting with &ldquo;{label}&rdquo; (e.g. {label} Income, {label} Expense) count too.
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+/** Where counting starts: a date and the opening cash, UPI and bank on that day. */
+function StartBar({ start, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(null);
+  const [err, setErr] = useState('');
+  const edit = () => {
+    setForm({ date: start?.date || today(), cash: start?.opening.cash ?? 0, upi: start?.opening.upi ?? 0, bank: start?.opening.bank ?? 0 });
+    setErr(''); setEditing(true);
+  };
+  const save = async (clear) => {
+    setErr('');
+    try {
+      await books.put('/cash-start', clear ? { date: null } : { date: form.date, opening: { cash: Number(form.cash), upi: Number(form.upi), bank: Number(form.bank) } });
+      setEditing(false); onSaved();
+    } catch (e) { setErr(e.message); }
+  };
+  return (
+    <div className="card mb-4 text-sm">
+      {!editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-slate-600">
+            {start
+              ? <>Counting from <b>{showDate(start.date)}</b> · opening cash <b>{rupees(start.opening.cash)}</b>, UPI <b>{rupees(start.opening.upi)}</b>, bank <b>{rupees(start.opening.bank)}</b></>
+              : 'Counting from the opening balances of the ERP accounts.'}
+          </span>
+          <button type="button" className="btn-secondary" onClick={edit}>Change start</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-end gap-3">
+          <div><label className="label" htmlFor="cs-date">Start on</label><input id="cs-date" type="date" className="input-field w-auto" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+          {['cash', 'upi', 'bank'].map((k) => (
+            <div key={k}><label className="label" htmlFor={`cs-${k}`}>Opening {k === 'upi' ? 'UPI' : k}</label>
+              <input id={`cs-${k}`} type="number" step="0.01" className="input-field w-32" value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} /></div>
+          ))}
+          <button type="button" className="btn-primary" onClick={() => save(false)}>Save</button>
+          <button type="button" className="btn-secondary" onClick={() => setEditing(false)}>Cancel</button>
+          {start && <button type="button" className="text-xs text-slate-500 underline" onClick={() => save(true)}>Use the ERP opening balances instead</button>}
+          {err && <p className="w-full text-xs text-rose-600">{err}</p>}
+        </div>
       )}
     </div>
   );

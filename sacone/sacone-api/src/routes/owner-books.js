@@ -54,6 +54,8 @@ ownerBooksRouter.get('/report', h((req) => { fresh(); return ownerBooks.report(r
 // each bill's income entry: its profit, or a % of its sale value; saving re-works every bill now
 ownerBooksRouter.get('/bill-income', h(() => billIncomeRule()));
 ownerBooksRouter.put('/bill-income', h((req) => { const rule = saveBillIncomeRule(req.body || {}); refreshFromErp(); return rule; }));
+ownerBooksRouter.get('/cash-start', h(() => ownerInsights.cashStart()));
+ownerBooksRouter.put('/cash-start', h((req) => ownerInsights.saveCashStart(req.body || {})));
 ownerBooksRouter.get('/cash', h((req) => { fresh(); return ownerInsights.cashBook(req.query); }));
 ownerBooksRouter.get('/tax-pref', h(() => ownerBooks.taxPref()));
 ownerBooksRouter.put('/tax-pref', h((req) => ownerBooks.saveTaxPref(req.body || {})));
