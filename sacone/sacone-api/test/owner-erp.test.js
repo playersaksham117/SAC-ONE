@@ -14,7 +14,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sacone-owner-erp-'));
 process.env.OWNER_BOOKS_PATH = path.join(dir, 'owner-books.db');
 process.env.DATABASE_PATH = path.join(dir, 'unused.db');
 
-const { refreshFromErp, summariseFirm } = await import('../src/owner-books/erp-sync.js');
+const { refreshFromErp, summariseFirm, saveBillIncomeRule } = await import('../src/owner-books/erp-sync.js');
 const { ownerInsights, bucketOf } = await import('../src/owner-books/insights.js');
 const { ownerBooks } = await import('../src/owner-books/service.js');
 const { closeOwnerBooks, getOwnerBooks } = await import('../src/owner-books/db.js');
@@ -288,4 +288,23 @@ test('each bill\'s profit is an income entry (bill number, date); an edit is kep
   ownerBooks.deleteEntries([other.id]);
   refreshFromErp({ books: books() });
   assert.equal(list().some((e) => e.note === other.note && e.category === other.category), false);
+});
+
+test('bill income can be a % of each bill\'s sale value (before GST, less returns) for chosen bill types; others keep their profit', () => {
+  const erp = () => {
+    const db = makeErp();
+    db.exec("ALTER TABLE pos_sales ADD COLUMN document_type TEXT; UPDATE pos_sales SET document_type = 'quick_bill'; UPDATE pos_sales SET document_type = 'tax_invoice' WHERE id = 's1'");
+    return db;
+  };
+  const bills = summariseFirm(erp()).bills;
+  const byRef = Object.fromEntries(bills.map((b) => [b.ref, b]));
+  saveBillIncomeRule({ basis: 'sale', percent: 10, docTypes: ['tax_invoice'] });
+  refreshFromErp({ books: [{ firmId: 'f9', name: 'NEWFIRM TRADERS', db: erp() }] });
+  const entries = ownerBooks.listEntries({ from: '2026-01-01', to: '2027-12-31', limit: 500 }).entries.filter((e) => e.erpBill && e.category.startsWith('NEWFIRM'));
+  const amount = (ref) => entries.find((e) => e.note === `Bill ${ref}`)?.amount;
+  assert.equal(amount('s1'), Math.round(byRef.s1.sale * 10) / 100); // tax invoice: 10% of sale value
+  assert.equal(amount('s2'), byRef.s2.profit); // quick bill: its profit
+  assert.throws(() => saveBillIncomeRule({ basis: 'sale', percent: 120 }), /0–100/);
+  assert.throws(() => saveBillIncomeRule({ basis: 'sale', percent: 10, docTypes: ['bogus'] }), /Bill types/);
+  saveBillIncomeRule({ basis: 'profit' });
 });

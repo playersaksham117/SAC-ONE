@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import { nowIso } from '../core/utils.js';
+import { AppError } from '../core/http.js';
 import { firmDatabasePath, getCoreDatabase, getFirmDatabase } from '../database/connection.js';
 import { getOwnerBooks, ownerBooksPath } from './db.js';
 
@@ -125,9 +126,11 @@ export function summariseFirm(db) {
       WHERE s.status != 'voided'`).all();
     const unit = new Map();
     // each bill: number, date and profit (sale value less cost; returns taken off the same bill)
-    const numberCol = db.prepare('PRAGMA table_info(pos_sales)').all().some((c) => c.name === 'invoice_number') ? 's.invoice_number' : 'NULL';
-    for (const b of db.prepare(`SELECT s.id, ${numberCol} AS number, ${saleDay} AS day, s.taxable_amount AS taxable FROM pos_sales s WHERE s.status != 'voided'`).all()) {
-      bills.set(b.id, { ref: b.id, number: b.number || b.id.slice(0, 8), day: b.day, profit: Number(b.taxable) || 0 });
+    const cols = new Set(db.prepare('PRAGMA table_info(pos_sales)').all().map((c) => c.name));
+    const numberCol = cols.has('invoice_number') ? 's.invoice_number' : 'NULL';
+    const typeCol = cols.has('document_type') ? 's.document_type' : 'NULL';
+    for (const b of db.prepare(`SELECT s.id, ${numberCol} AS number, ${typeCol} AS doc_type, ${saleDay} AS day, s.taxable_amount AS taxable FROM pos_sales s WHERE s.status != 'voided'`).all()) {
+      bills.set(b.id, { ref: b.id, number: b.number || b.id.slice(0, 8), docType: b.doc_type || null, day: b.day, profit: Number(b.taxable) || 0, sale: Number(b.taxable) || 0 });
     }
     for (const l of lines) {
       const qty = Number(l.quantity) || 0;
@@ -162,6 +165,7 @@ export function summariseFirm(db) {
         const d = day(ri.d);
         const qty = Number(ri.quantity) || 0;
         const bill = bills.get(u.saleId);
+        if (bill) bill.sale -= Number(ri.taxable_amount) || u.soldAt * qty;
         if (bill && u.cost != null) bill.profit -= (Number(ri.taxable_amount) || u.soldAt * qty) - u.cost * qty;
         if (u.cost == null) {
           // a zero-profit line comes back at what it was sold for
@@ -240,7 +244,7 @@ export function summariseFirm(db) {
     }),
     flows: [...flows.values()].filter((f) => f.day && round2(f.amount)).map((f) => ({ ...f, amount: round2(f.amount) })),
     purchases: purchases.filter((p) => p.day).map((p) => ({ ...p, taxable: round2(p.taxable), gst: round2(p.gst), total: round2(p.total) })),
-    bills: [...bills.values()].filter((b) => b.day).map((b) => ({ ...b, profit: round2(b.profit) })),
+    bills: [...bills.values()].filter((b) => b.day).map((b) => ({ ...b, profit: round2(b.profit), sale: round2(b.sale) })),
   };
 }
 
@@ -319,7 +323,38 @@ function lossCategory(ob, now) {
  * category (a loss: an expense under "Bills sold below cost"). An entry the owner edited is kept as
  * edited; one the owner deleted is not added again; a bill voided in the ERP is taken out.
  */
+/**
+ * What each bill's income entry is: its profit (the default), or a set % of its sale value before
+ * GST (less returns on that bill) for the bill types listed in `docTypes` (e.g. only tax invoices;
+ * empty = every bill). Bills of other types keep their profit. Stored in ob_settings as bill_income.
+ */
+export function billIncomeRule(ob = getOwnerBooks()) {
+  const row = ob.prepare("SELECT value FROM ob_settings WHERE key = 'bill_income'").get();
+  let v = {};
+  try { v = row ? JSON.parse(row.value) : {}; } catch { v = {}; }
+  const percent = Number(v.percent);
+  const docTypes = Array.isArray(v.docTypes) && v.docTypes.length ? v.docTypes.map(String) : null;
+  return v.basis === 'sale' && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? { basis: 'sale', percent, docTypes } : { basis: 'profit', percent: null, docTypes: null };
+}
+
+const DOC_TYPES = new Set(['tax_invoice', 'cash_invoice', 'quick_bill']);
+
+export function saveBillIncomeRule({ basis, percent, docTypes } = {}) {
+  const ob = getOwnerBooks();
+  let rule;
+  if (basis === 'sale') {
+    const p = Math.round(Number(percent) * 100) / 100;
+    if (!Number.isFinite(p) || p < 0 || p > 100) throw new AppError('The percentage is 0–100%', 400, 'BAD_PERCENT');
+    const types = Array.isArray(docTypes) ? [...new Set(docTypes.map(String))] : [];
+    if (types.some((t) => !DOC_TYPES.has(t))) throw new AppError('Bill types are tax_invoice, cash_invoice or quick_bill', 400, 'BAD_DOC_TYPE');
+    rule = { basis: 'sale', percent: p, docTypes: types.length ? types : null };
+  } else rule = { basis: 'profit', percent: null, docTypes: null };
+  ob.prepare("INSERT INTO ob_settings (key, value) VALUES ('bill_income', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(rule));
+  return rule;
+}
+
 function syncBillEntries(ob, firm, bills, now) {
+  const rule = billIncomeRule(ob);
   const incomeCat = firmIncomeCategory(ob, firm.firmId, firm.name, now);
   let lossCat = null;
   const skipped = new Set(ob.prepare('SELECT erp_ref FROM ob_erp_bill_skips').all().map((r) => r.erp_ref));
@@ -332,9 +367,11 @@ function syncBillEntries(ob, firm, bills, now) {
     const b = { ...bill, ref: `${firm.firmId}|${bill.ref}` }; // a bill is known by firm and sale
     seen.add(b.ref);
     if (skipped.has(b.ref)) continue;
-    const loss = b.profit < 0;
+    const bySale = rule.basis === 'sale' && (!rule.docTypes || rule.docTypes.includes(b.docType));
+    const value = bySale ? round2(((b.sale ?? 0) * rule.percent) / 100) : b.profit;
+    const loss = value < 0;
     if (loss && !lossCat) lossCat = lossCategory(ob, now);
-    const row = [b.day, loss ? 'expense' : 'income', Math.abs(b.profit), loss ? lossCat : incomeCat, `Bill ${b.number}`];
+    const row = [b.day, loss ? 'expense' : 'income', Math.abs(value), loss ? lossCat : incomeCat, `Bill ${b.number}`];
     const fp = `erp|${b.ref}`;
     const old = existing.get(b.ref);
     if (!old) ins.run(crypto.randomUUID(), ...row, fp, now, now, firm.firmId, b.ref);

@@ -26,8 +26,61 @@ export default function SettingsPage() {
       />
       <Alert message={error} />
       <Alert type="success" message={notice} />
+      <BillIncome onError={setError} onNotice={setNotice} />
       <Categories onError={setError} />
       <TaxSets onError={setError} onNotice={setNotice} />
+    </div>
+  );
+}
+
+// ── how each ERP bill goes into income ──────────────────────────────────────
+const BILL_TYPES = [
+  { value: 'tax_invoice', label: 'Tax invoices' },
+  { value: 'cash_invoice', label: 'Cash invoices' },
+  { value: 'quick_bill', label: 'Quick bills' },
+];
+function BillIncome({ onError, onNotice }) {
+  const [rule, setRule] = useState(null);
+  const [form, setForm] = useState({ basis: 'profit', percent: '', docTypes: [] });
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    books.get('/bill-income').then((r) => { setRule(r); setForm({ basis: r.basis, percent: r.percent ?? '', docTypes: r.docTypes || [] }); })
+      .catch((e) => onError(e.message));
+  }, [onError]);
+  const toggle = (t) => setForm((f) => ({ ...f, docTypes: f.docTypes.includes(t) ? f.docTypes.filter((x) => x !== t) : [...f.docTypes, t] }));
+  const save = async () => {
+    onError(''); setSaving(true);
+    try {
+      const r = await books.put('/bill-income', { basis: form.basis, percent: Number(form.percent), docTypes: form.docTypes });
+      setRule(r);
+      onNotice('Saved: every bill in Income & Expense was worked out again (bills you edited are kept as you left them).');
+    } catch (e) { onError(e.message); } finally { setSaving(false); }
+  };
+  if (!rule) return null;
+  return (
+    <div className="card mb-4">
+      <h3 className="text-sm font-semibold text-slate-700">Bills from the ERP in income</h3>
+      <p className="mb-3 text-xs text-slate-500">Each ERP bill is an income entry (bill number and date). Choose what amount it goes in at.</p>
+      <div className="flex flex-wrap items-end gap-4 text-sm">
+        <label className="flex items-center gap-2"><input type="radio" checked={form.basis === 'profit'} onChange={() => setForm((f) => ({ ...f, basis: 'profit' }))} /> Each bill&apos;s profit</label>
+        <label className="flex items-center gap-2"><input type="radio" checked={form.basis === 'sale'} onChange={() => setForm((f) => ({ ...f, basis: 'sale' }))} /> A % of sale value (before GST)</label>
+        {form.basis === 'sale' && (
+          <>
+            <div>
+              <label className="label" htmlFor="bi-pct">Percent</label>
+              <input id="bi-pct" type="number" min="0" max="100" step="0.01" className="input-field w-24" value={form.percent} onChange={(e) => setForm((f) => ({ ...f, percent: e.target.value }))} />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-slate-500">for</span>
+              {BILL_TYPES.map((t) => (
+                <label key={t.value} className="flex items-center gap-1.5"><input type="checkbox" checked={form.docTypes.includes(t.value)} onChange={() => toggle(t.value)} /> {t.label}</label>
+              ))}
+              <span className="text-xs text-slate-400">(none ticked = all bills; the others keep their profit)</span>
+            </div>
+          </>
+        )}
+        <button type="button" className="btn-primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { isGroupOwner } from '../services/index.js';
 import { ownerBooks } from '../owner-books/service.js';
 import { parseUpload } from '../owner-books/parse.js';
 import { ownerInsights } from '../owner-books/insights.js';
-import { refreshFromErp, refreshIfStale } from '../owner-books/erp-sync.js';
+import { billIncomeRule, refreshFromErp, refreshIfStale, saveBillIncomeRule } from '../owner-books/erp-sync.js';
 import { ownerOpenAccess } from '../services/owner-key.js';
 import { webApp } from '../core/session-cookie.js';
 
@@ -51,6 +51,9 @@ ownerBooksRouter.get('/pnl', h((req) => { fresh(); return ownerBooks.profitAndLo
 ownerBooksRouter.get('/erp/status', h(() => ownerInsights.erpStatus()));
 ownerBooksRouter.post('/erp/refresh', h(() => refreshFromErp()));
 ownerBooksRouter.get('/report', h((req) => { fresh(); return ownerBooks.report(req.query); }));
+// each bill's income entry: its profit, or a % of its sale value; saving re-works every bill now
+ownerBooksRouter.get('/bill-income', h(() => billIncomeRule()));
+ownerBooksRouter.put('/bill-income', h((req) => { const rule = saveBillIncomeRule(req.body || {}); refreshFromErp(); return rule; }));
 ownerBooksRouter.get('/tax-pref', h(() => ownerBooks.taxPref()));
 ownerBooksRouter.put('/tax-pref', h((req) => ownerBooks.saveTaxPref(req.body || {})));
 ownerBooksRouter.get('/budget', h((req) => { fresh(); return ownerInsights.budget(req.query.month); }));
