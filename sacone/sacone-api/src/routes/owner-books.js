@@ -6,16 +6,24 @@ import { ownerBooks } from '../owner-books/service.js';
 import { parseUpload } from '../owner-books/parse.js';
 import { ownerInsights } from '../owner-books/insights.js';
 import { refreshFromErp, refreshIfStale } from '../owner-books/erp-sync.js';
+import { ownerOpenAccess } from '../services/owner-key.js';
+import { webApp } from '../core/session-cookie.js';
 
 /**
  * SACONE Owner books (/api/owner-books): the owner's own income, expenses and P&L, kept in a
  * separate database file. Only the group owner (signed in with the owner key) can open it.
  */
 export const ownerBooksRouter = Router();
-ownerBooksRouter.use(authenticate(true, { firm: 'optional' }));
-ownerBooksRouter.use((req, _res, next) => {
-  if (!isGroupOwner(req.actor?.user)) return next(new AppError('Only the owner can open the owner books', 403, 'OWNER_ONLY'));
-  return next();
+const signedIn = authenticate(true, { firm: 'optional' });
+ownerBooksRouter.use((req, res, next) => {
+  // Open access (`npm run owner-key -- open`): the Owner app's own books need no sign-in. Only these
+  // routes; nothing else in the API is opened by it.
+  if (webApp(req) === 'owner' && ownerOpenAccess()) return next();
+  return signedIn(req, res, (err) => {
+    if (err) return next(err);
+    if (!isGroupOwner(req.actor?.user)) return next(new AppError('Only the owner can open the owner books', 403, 'OWNER_ONLY'));
+    return next();
+  });
 });
 
 const h = (fn) => asyncHandler(async (req, res) => sendSuccess(res, await fn(req, res)));

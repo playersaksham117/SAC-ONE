@@ -34,6 +34,26 @@ export function removeOwnerKey() {
   return getDatabase().prepare('DELETE FROM owner_access').run().changes > 0;
 }
 
+/**
+ * Open access: SACONE Owner's own books and reports open with no sign-in, for anyone who reaches
+ * the Owner app. It never opens a session, so it gives no other rights (ERP, users, firms).
+ * Switched with `npm run owner-key -- open | closed`.
+ */
+const OPEN_KEY = 'owner.open_access';
+export function ownerOpenAccess() {
+  try {
+    return getDatabase().prepare('SELECT value FROM system_settings WHERE key = ?').get(OPEN_KEY)?.value === 'on';
+  } catch {
+    return false;
+  }
+}
+export function setOwnerOpenAccess(on) {
+  getDatabase().prepare(`
+    INSERT INTO system_settings (key, value, description, updated_at) VALUES (?, ?, 'SACONE Owner opens with no sign-in (owner books only)', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(OPEN_KEY, on ? 'on' : 'off', nowIso());
+}
+
 export function ownerKeyStatus() {
   const row = getDatabase().prepare('SELECT key_hint, created_at FROM owner_access WHERE id = 1').get();
   return row ? { set: true, endsWith: row.key_hint, createdAt: row.created_at } : { set: false };

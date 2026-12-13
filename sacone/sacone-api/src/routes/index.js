@@ -1,5 +1,5 @@
 import { posPins } from '../services/pos-pins.js';
-import { ownerKeyService } from '../services/owner-key.js';
+import { ownerKeyService, ownerOpenAccess } from '../services/owner-key.js';
 import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
@@ -23,6 +23,9 @@ router.post('/login', signInLimit, asyncHandler(async (req, res) => {
   const result = await authService.login(email, password, req, { firmId, financialYear });
   sendSuccess(res, deliverSession(req, res, result));
 }));
+
+// SACONE Owner: does it open with no sign-in (owner books only)? Public: only on / off.
+router.get('/owner-open', (_req, res) => sendSuccess(res, { open: ownerOpenAccess() }));
 
 // SACONE Owner: private owner key → a group-owner session (no ERP login).
 router.post('/owner-key', signInLimit, asyncHandler(async (req, res) => {

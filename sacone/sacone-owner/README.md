@@ -66,7 +66,13 @@ cd sacone-api
 npm run owner-key            # new key, shown once (the old key stops working)
 npm run owner-key -- status  # is a key set (last 4 characters)
 npm run owner-key -- off     # remove it: SACONE Owner cannot be opened
+npm run owner-key -- open    # open access: SACONE Owner opens with no sign-in
+npm run owner-key -- closed  # needs the owner key again
 ```
+
+**Open access** lets anyone who reaches the Owner app (shop Wi-Fi, your Tailscale devices) see and
+change the owner books with no sign-in. It covers only the owner books (`/api/owner-books`). It
+opens no session, so the ERP, users, firms and every other API route still need a normal login.
 
 Only a SHA-256 hash of the key is stored. Wrong keys are locked out for 10 minutes after 5 tries.
 The session is an httpOnly cookie, and page scripts never see it.

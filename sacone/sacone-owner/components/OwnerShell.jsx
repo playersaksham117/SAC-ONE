@@ -53,9 +53,11 @@ export default function OwnerShell({ children }) {
             <div className="text-xs font-semibold">{session?.user?.fullName}</div>
             <div className="text-[11px] text-slate-400">Owner</div>
           </div>
-          <button type="button" onClick={logout} className="ml-auto rounded-lg px-3 py-2 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/10 hover:text-white sm:ml-0">
-            Sign out
-          </button>
+          {!session?.open && (
+            <button type="button" onClick={logout} className="ml-auto rounded-lg px-3 py-2 text-xs font-medium text-slate-300 ring-1 ring-white/15 hover:bg-white/10 hover:text-white sm:ml-0">
+              Sign out
+            </button>
+          )}
         </div>
       </header>
       <main className="mx-auto max-w-[1400px] p-4 sm:p-6">{children}</main>

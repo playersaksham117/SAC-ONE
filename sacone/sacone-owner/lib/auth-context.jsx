@@ -9,7 +9,7 @@ const AuthContext = createContext(null);
 const PUBLIC_PATHS = ['/login'];
 
 /**
- * SACONE Owner signs in with the owner key only. The owner books are the owner's own and are not
+ * SACONE Owner signs in with the owner key, or opens with no sign-in when open access is on. The owner books are the owner's own and are not
  * tied to an ERP firm or financial year, so there is no firm to pick.
  */
 export function AuthProvider({ children }) {
@@ -26,6 +26,16 @@ export function AuthProvider({ children }) {
       setStoredSession(data);
       return data;
     } catch {
+      // Open access (set on the server PC): the owner books open with no sign-in.
+      try {
+        const open = await apiRequest('/api/auth/owner-open');
+        if (open?.open) {
+          const data = { open: true, user: { fullName: 'Owner', isGroupOwner: true } };
+          setSession(data);
+          setStoredSession(null);
+          return data;
+        }
+      } catch { /* not open */ }
       setSession(null);
       setStoredSession(null);
       return null;
