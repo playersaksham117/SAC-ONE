@@ -109,17 +109,15 @@ export default function DashboardPage() {
 
       {t && (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <KpiCard label="Sales (before GST)" value={t.netSales} delta={p && change(t.netSales, p.netSales)} deltaLabel={range.vs}
               hint={`${t.invoices} bill${t.invoices === 1 ? '' : 's'}`} dot={COLORS.sales} />
             <KpiCard label="Gross profit on sales" value={t.grossProfit} tone={t.grossProfit < 0 ? 'text-rose-600' : 'text-slate-900'}
               delta={p && change(t.grossProfit, p.grossProfit)} deltaLabel={range.vs} hint={`What the goods cost: ${rupees(t.cogs)}`} dot={COLORS.profit} />
-            <KpiCard label="Profit before tax" value={t.profitBeforeTax} tone={t.profitBeforeTax < 0 ? 'text-rose-600' : 'text-slate-900'}
-              delta={p && change(t.profitBeforeTax, p.profitBeforeTax)} deltaLabel={range.vs}
-              hint={firmId === 'all' ? `After your income ${rupees(t.income)} and expenses ${rupees(t.expense)}` : 'Your own entries show under All firms'} dot={COLORS.net} />
             <KpiCard label="Profit after tax" value={t.profitAfterTax} tone={t.profitAfterTax < 0 ? 'text-rose-600' : 'text-emerald-600'}
               delta={p && change(t.profitAfterTax, p.profitAfterTax)} deltaLabel={range.vs}
-              hint={data.tax ? `Tax ${rupees(t.tax)} · ${data.tax.mode === 'percent' ? `my rate ${data.tax.ratePercent}%` : data.tax.label}` : ''} dot={COLORS.profit} />
+              hint={[data.tax ? `Tax ${rupees(t.tax)} · ${data.tax.mode === 'percent' ? `my rate ${data.tax.ratePercent}%` : data.tax.label}` : '',
+                firmId === 'all' ? `after your income ${rupees(t.income)} and expenses ${rupees(t.expense)}` : ''].filter(Boolean).join(' · ')} dot={COLORS.profit} />
           </div>
           {t.noCostValue > 0 && (
             <Alert type="warning" message={`${rupees(t.noCostValue)} of these sales had no purchase cost (no purchase price or bill), so they count as zero profit.`} />

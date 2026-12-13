@@ -60,9 +60,9 @@ export default function ReportsPage() {
 
   const exportCsv = () => {
     const head = ['Period', 'From', 'To', 'Bills', 'Sales before GST', 'Returns', 'Net sales', 'GST', 'Cost of goods', 'Sales with no cost', 'Gross profit',
-      'Other income', 'Expenses', 'Profit before tax', 'Tax', 'Profit after tax', 'Purchases', ...MODES.flatMap((m) => [`${m.label} in`, `${m.label} out`])];
+      'Other income', 'Expenses', 'Tax', 'Profit after tax', 'Purchases', ...MODES.flatMap((m) => [`${m.label} in`, `${m.label} out`])];
     const line = (r) => [r.label, r.from, r.to, r.invoices, r.sales, r.returnSales, r.netSales, round(r.gst - r.returnGst), r.cogs, r.noCostValue, r.grossProfit,
-      r.income, r.expense, r.profitBeforeTax, r.tax, r.profitAfterTax, r.purchases, ...MODES.flatMap((m) => [r.flows[m.key].in, r.flows[m.key].out])];
+      r.income, r.expense, r.tax, r.profitAfterTax, r.purchases, ...MODES.flatMap((m) => [r.flows[m.key].in, r.flows[m.key].out])];
     downloadCsv([head, ...rows.map(line), line(t)], `owner-report-${by}-${range.from}-${range.to}.csv`);
   };
 
@@ -94,11 +94,9 @@ export default function ReportsPage() {
 
       {t && cmp.now && (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <KpiCard label={by === 'year' ? `Sales, ${cmp.now.label}` : 'Sales (before GST)'} value={cmp.now.netSales} dot={COLORS.sales}
               delta={cmp.before ? change(cmp.now.netSales, cmp.before.netSales) : null} deltaLabel={vs} />
-            <KpiCard label="Profit before tax" value={cmp.now.profitBeforeTax} dot={COLORS.net} tone={cmp.now.profitBeforeTax < 0 ? 'text-rose-600' : 'text-slate-900'}
-              delta={cmp.before ? change(cmp.now.profitBeforeTax, cmp.before.profitBeforeTax) : null} deltaLabel={vs} />
             <KpiCard label={`Tax (${taxLabel})`} value={cmp.now.tax} dot={COLORS.credit} tone="text-amber-600"
               delta={cmp.before ? change(cmp.now.tax, cmp.before.tax) : null} deltaLabel={vs} goodWhen="down" />
             <KpiCard label="Profit after tax" value={cmp.now.profitAfterTax} dot={COLORS.profit} tone={cmp.now.profitAfterTax < 0 ? 'text-rose-600' : 'text-emerald-600'}
@@ -146,7 +144,7 @@ export default function ReportsPage() {
                     <th className="px-3 py-2.5 text-left font-medium">Period</th><th className="px-3 py-2.5 font-medium">Bills</th>
                     <th className="px-3 py-2.5 font-medium">Sales</th><th className="px-3 py-2.5 font-medium">Goods cost</th>
                     <th className="px-3 py-2.5 font-medium">Gross profit</th><th className="px-3 py-2.5 font-medium">Income</th>
-                    <th className="px-3 py-2.5 font-medium">Expenses</th><th className="px-3 py-2.5 font-medium">Before tax</th>
+                    <th className="px-3 py-2.5 font-medium">Expenses</th>
                     <th className="px-3 py-2.5 font-medium">Tax</th><th className="px-3 py-2.5 font-medium">After tax</th>
                   </tr>
                 </thead>
@@ -162,7 +160,6 @@ export default function ReportsPage() {
                       <td className={`px-3 py-2 ${r.grossProfit < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{rupees(r.grossProfit)}</td>
                       <td className="px-3 py-2 text-slate-500">{rupees(r.income)}</td>
                       <td className="px-3 py-2 text-slate-500">{rupees(r.expense)}</td>
-                      <td className={`px-3 py-2 ${r.profitBeforeTax < 0 ? 'text-rose-600' : ''}`}>{rupees(r.profitBeforeTax)}</td>
                       <td className="px-3 py-2 text-amber-600">{r.tax ? rupees(r.tax) : '—'}</td>
                       <td className={`px-3 py-2 font-medium ${r.profitAfterTax < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{rupees(r.profitAfterTax)}</td>
                     </tr>

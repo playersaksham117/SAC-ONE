@@ -67,8 +67,8 @@ export function TaxChooser({ tax, onSaved, compact = false }) {
 }
 
 /**
- * Profit before tax → tax → profit after tax, as three numbers and one bar showing how much of the
- * profit goes in tax. `result` is what /tax returns for this profit.
+ * Tax → profit after tax, as two numbers and one bar showing how much of the profit goes in tax
+ * (the owner sees profit after tax only). `result` is what /tax returns for this profit.
  */
 export function TaxFlow({ profit, taxAmount, label, note }) {
   const before = Number(profit) || 0;
@@ -77,9 +77,7 @@ export function TaxFlow({ profit, taxAmount, label, note }) {
   const share = before > 0 ? Math.min(100, (tax / before) * 100) : 0;
   return (
     <div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center">
-        <Step label="Profit before tax" value={before} tone={before < 0 ? 'text-rose-600' : 'text-slate-900'} />
-        <Arrow />
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
         <Step label={`Tax ${label ? `(${label})` : ''}`} value={tax} tone="text-amber-600" prefix={tax ? '−' : ''} />
         <Arrow />
         <Step label="Profit after tax" value={after} tone={after < 0 ? 'text-rose-600' : 'text-emerald-600'} strong />

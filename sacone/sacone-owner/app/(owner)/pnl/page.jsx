@@ -41,6 +41,10 @@ export default function ProfitAndLossPage() {
   const prevRange = previousRange(period, range);
   const [withErp, setWithErp] = useState(true);
   const [tick, setTick] = useState(0);
+  // Profit after tax: the rate this period's tax works out to (exactly your % when you use your own
+  // rate), applied to any profit; a loss pays no tax.
+  const taxRate = tax && pnl?.netProfit > 0 ? tax.total / pnl.netProfit : (tax?.set?.id === 'percent' ? tax.set.percent / 100 : 0);
+  const afterTax = (v) => { const n = Number(v) || 0; return n > 0 ? Math.round((n - n * taxRate) * 100) / 100 : n; };
 
   const thisFy = fyStart(today());
   const years = useMemo(() => {
@@ -150,9 +154,9 @@ export default function ProfitAndLossPage() {
               delta={prev ? change(pnl.income, prev.income) : null} deltaLabel={vsLabel(period)} />
             <KpiCard label="Expenses" value={pnl.expense} dot={COLORS.expense} goodWhen="down"
               delta={prev ? change(pnl.expense, prev.expense) : null} deltaLabel={vsLabel(period)} />
-            <KpiCard label={pnl.netProfit >= 0 ? 'Profit before tax' : 'Loss'} value={pnl.netProfit} tone={pnl.netProfit >= 0 ? 'text-slate-900' : 'text-rose-600'} dot={COLORS.net}
-              delta={prev ? change(pnl.netProfit, prev.netProfit) : null} deltaLabel={vsLabel(period)}
-              hint={tax ? `After tax ${rupees(pnl.netProfit - tax.total)}` : null} />
+            <KpiCard label={pnl.netProfit >= 0 ? 'Profit after tax' : 'Loss'} value={afterTax(pnl.netProfit)} tone={pnl.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'} dot={COLORS.profit}
+              delta={prev ? change(afterTax(pnl.netProfit), afterTax(prev.netProfit)) : null} deltaLabel={vsLabel(period)}
+              hint={tax && tax.total ? `Tax ${rupees(tax.total)} (${tax.set.id === 'percent' ? `${tax.set.percent}%` : tax.set.name})` : null} />
             {!pnl.erp && <div className="hidden lg:block" />}
           </div>
 
@@ -176,8 +180,8 @@ export default function ProfitAndLossPage() {
                     <CompareBars data={pnl.months.map((m) => ({ label: showMonth(m.month), gross: m.grossProfit || 0, income: m.income, expense: m.expense }))}
                       series={[...(pnl.erp ? [{ key: 'gross', name: 'Gross profit', color: COLORS.profit }] : []), { key: 'income', name: pnl.erp ? 'Other income' : 'Income', color: COLORS.income }, { key: 'expense', name: 'Expenses', color: COLORS.expense }]} />
                   </ChartCard>
-                  <ChartCard title="Profit before tax" value={pnl.netProfit} valueTone={pnl.netProfit < 0 ? 'text-rose-600' : 'text-slate-900'} hint="Month by month">
-                    <TrendChart data={pnl.months.map((m) => ({ label: showMonth(m.month), net: m.netProfit ?? m.profit }))} series={[{ key: 'net', name: 'Profit before tax', color: COLORS.sales }]} />
+                  <ChartCard title="Profit after tax" value={afterTax(pnl.netProfit)} valueTone={pnl.netProfit < 0 ? 'text-rose-600' : 'text-emerald-600'} hint="Month by month">
+                    <TrendChart data={pnl.months.map((m) => ({ label: showMonth(m.month), net: afterTax(m.netProfit ?? m.profit) }))} series={[{ key: 'net', name: 'Profit after tax', color: COLORS.profit }]} />
                   </ChartCard>
                 </div>
               )}
