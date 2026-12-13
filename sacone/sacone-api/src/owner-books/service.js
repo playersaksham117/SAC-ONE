@@ -34,7 +34,11 @@ const mapEntry = (r) => r && ({
   id: r.id, date: r.entry_date, kind: r.kind, amount: r.amount, note: r.note || '', source: r.source,
   importId: r.import_id, categoryId: r.category_id, category: r.category_name || UNCATEGORISED, group: r.group_name || null,
   createdAt: r.created_at, updatedAt: r.updated_at,
+  erpBill: r.source === 'erp_bill', edited: Boolean(r.edited),
 });
+
+/** Own entries only: the bill-profit entries from the ERP count through each firm's profit instead. */
+const OWN = "source != 'erp_bill'";
 const mapCategory = (r) => ({ id: r.id, kind: r.kind, name: r.name, group: r.group_name || null, entries: r.entries ?? 0, total: r.total ?? 0 });
 
 const ENTRY_SELECT = `SELECT e.*, c.name AS category_name, c.group_name FROM ob_entries e LEFT JOIN ob_categories c ON c.id = e.category_id`;
@@ -234,8 +238,11 @@ export class OwnerBooksService {
     let categoryId = old.category_id;
     if (input.categoryId !== undefined || input.category !== undefined) categoryId = input.categoryId || input.category ? this.#categoryFor(next.kind, input) : null;
     else if (next.kind !== old.kind) categoryId = null; // an income category cannot hold an expense
-    this.db.prepare(`UPDATE ob_entries SET entry_date = ?, kind = ?, amount = ?, category_id = ?, note = ?, fingerprint = ?, updated_at = ? WHERE id = ?`)
-      .run(next.date, next.kind, next.amount, categoryId, next.note, fingerprintOf(next), nowIso(), id);
+    // a bill-profit entry the owner edits keeps the edit when the ERP copy is refreshed
+    const fp = old.source === 'erp_bill' ? old.fingerprint : fingerprintOf(next);
+    this.db.prepare(`UPDATE ob_entries SET entry_date = ?, kind = ?, amount = ?, category_id = ?, note = ?, fingerprint = ?, updated_at = ?,
+      edited = CASE WHEN source = 'erp_bill' THEN 1 ELSE edited END WHERE id = ?`)
+      .run(next.date, next.kind, next.amount, categoryId, next.note, fp, nowIso(), id);
     return mapEntry(this.#entry(id));
   }
 
@@ -243,8 +250,17 @@ export class OwnerBooksService {
     const list = [].concat(ids).filter(Boolean).slice(0, 5000);
     if (!list.length) throw new AppError('Choose entries to delete', 400);
     const del = this.db.prepare('DELETE FROM ob_entries WHERE id = ?');
+    const ref = this.db.prepare("SELECT erp_ref FROM ob_entries WHERE id = ? AND source = 'erp_bill'");
+    // a deleted bill-profit entry is remembered, so the next ERP refresh does not add it again
+    const skip = this.db.prepare('INSERT OR IGNORE INTO ob_erp_bill_skips (erp_ref, created_at) VALUES (?, ?)');
     let removed = 0;
-    this.db.transaction(() => { for (const id of list) removed += del.run(id).changes; })();
+    this.db.transaction(() => {
+      for (const id of list) {
+        const r = ref.get(id);
+        if (r?.erp_ref) skip.run(r.erp_ref, nowIso());
+        removed += del.run(id).changes;
+      }
+    })();
     return { removed };
   }
 
@@ -316,7 +332,7 @@ export class OwnerBooksService {
     const rows = this.db.prepare(`
       SELECT e.kind, e.category_id, c.name, c.group_name, SUM(e.amount) AS total, COUNT(*) AS n
       FROM ob_entries e LEFT JOIN ob_categories c ON c.id = e.category_id
-      WHERE e.entry_date BETWEEN ? AND ? GROUP BY e.kind, e.category_id`).all(f, t);
+      WHERE e.entry_date BETWEEN ? AND ? AND e.${OWN} GROUP BY e.kind, e.category_id`).all(f, t);
     const groups = new Map();
     let income = 0; let expense = 0; let count = 0;
     for (const r of rows) {
@@ -333,12 +349,26 @@ export class OwnerBooksService {
       SELECT substr(entry_date, 1, 7) AS month,
         COALESCE(SUM(CASE WHEN kind = 'income' THEN amount END), 0) AS income,
         COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount END), 0) AS expense
-      FROM ob_entries WHERE entry_date BETWEEN ? AND ? GROUP BY month ORDER BY month`).all(f, t)
+      FROM ob_entries WHERE entry_date BETWEEN ? AND ? AND ${OWN} GROUP BY month ORDER BY month`).all(f, t)
       .map((m) => ({ month: m.month, income: round2(m.income), expense: round2(m.expense), profit: round2(m.income - m.expense) }));
     const list = [...groups.values()]
       .map((g) => ({ ...g, total: round2(g.total), categories: g.categories.sort((a, b) => b.total - a.total) }))
       .sort((a, b) => b.total - a.total);
     const trading = erp === 'off' ? null : ownerInsights.erpPnl({ from: f, to: t, firmId });
+    const firm = firmId && firmId !== 'all' ? String(firmId) : null;
+    // profit = the bill-profit entries (as the owner may have edited them), per firm and month
+    const firmMonths = trading ? this.db.prepare(`
+      SELECT substr(entry_date, 1, 7) AS month, erp_firm_id AS firm_id, SUM(CASE WHEN kind = 'income' THEN amount ELSE -amount END) AS gross
+      FROM ob_entries WHERE source = 'erp_bill' AND entry_date BETWEEN ? AND ?${firm ? ' AND erp_firm_id = ?' : ''}
+      GROUP BY month, erp_firm_id`).all(f, t, ...(firm ? [firm] : [])) : [];
+    if (trading && firmMonths.length) {
+      const g = new Map();
+      for (const r of firmMonths) g.set(r.month, (g.get(r.month) || 0) + r.gross);
+      for (const m of trading.months) { m.grossProfit = round2(g.get(m.month) || 0); m.cogs = round2(m.netSales - m.grossProfit); }
+      for (const [month, gross] of g) if (!trading.months.some((m) => m.month === month)) trading.months.push({ month, netSales: 0, cogs: round2(-gross), grossProfit: round2(gross) });
+      trading.grossProfit = round2(firmMonths.reduce((s, r) => s + r.gross, 0));
+      trading.cogs = round2(trading.netSales - trading.grossProfit);
+    }
     if (trading) {
       const byMonth = new Map(months.map((m) => [m.month, m]));
       for (const m of trading.months) {
@@ -352,10 +382,6 @@ export class OwnerBooksService {
     const netProfit = round2(grossProfit + income - expense);
 
     // Tax on each firm's own profit; each firm's profit after tax shows as income under its category.
-    const firm = firmId && firmId !== 'all' ? String(firmId) : null;
-    const firmMonths = trading ? this.db.prepare(`
-      SELECT substr(day, 1, 7) AS month, firm_id, SUM(taxable - return_taxable - cogs) AS gross
-      FROM ob_erp_sales_daily WHERE day BETWEEN ? AND ?${firm ? ' AND firm_id = ?' : ''} GROUP BY month, firm_id`).all(f, t, ...(firm ? [firm] : [])) : [];
     const perMonth = new Map();
     for (const r of firmMonths) {
       if (!perMonth.has(r.month)) perMonth.set(r.month, {});
@@ -392,7 +418,7 @@ export class OwnerBooksService {
       incomeGroups,
       expenseGroups: list.filter((g) => g.kind === 'expense'),
       months,
-      firstDate: this.db.prepare('SELECT MIN(entry_date) AS d FROM ob_entries').get().d,
+      firstDate: this.db.prepare(`SELECT MIN(entry_date) AS d FROM ob_entries WHERE ${OWN}`).get().d,
     };
   }
 

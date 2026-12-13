@@ -5,7 +5,7 @@ import PageHeader, { Alert, EmptyState, LoadingState, Modal } from '../../../com
 import { books, inr, showDate, today } from '../../../lib/books';
 
 const PAGE = 200;
-const SOURCE_LABEL = { manual: 'By hand', json: 'JSON', csv: 'CSV', excel: 'Excel', pdf: 'PDF' };
+const SOURCE_LABEL = { erp_bill: 'ERP bill profit', manual: 'By hand', json: 'JSON', csv: 'CSV', excel: 'Excel', pdf: 'PDF' };
 
 export default function EntriesPage() {
   const [filters, setFilters] = useState(null);
@@ -152,7 +152,7 @@ export default function EntriesPage() {
                       <td className={`whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums ${e.kind === 'income' ? 'text-emerald-700' : 'text-rose-700'}`}>
                         {e.kind === 'income' ? '+' : '−'} {inr(e.amount)}
                       </td>
-                      <td className="px-3 py-2 text-xs text-slate-500">{SOURCE_LABEL[e.source] || e.source}</td>
+                      <td className="px-3 py-2 text-xs text-slate-500">{SOURCE_LABEL[e.source] || e.source}{e.erpBill && e.edited ? ' · edited' : ''}</td>
                       <td className="px-3 py-2 text-right"><button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => setEditing(e)}>Edit</button></td>
                     </tr>
                   ))}
@@ -296,7 +296,8 @@ function EntryDialog({ entry, cats, onClose, onSaved, onAdded }) {
           <label className="label" htmlFor="e-note">Note</label>
           <input id="e-note" className="input-field" value={form.note} maxLength={500} onChange={(e) => set({ note: e.target.value })} placeholder="Optional" />
         </div>
-        {!isNew && entry.source !== 'manual' && <p className="text-xs text-slate-500">Added from an upload ({SOURCE_LABEL[entry.source] || entry.source}).</p>}
+        {!isNew && entry.erpBill && <p className="text-xs text-slate-500">This bill&apos;s profit comes from the ERP. Your edit is kept when the ERP figures refresh; tax (your %) is taken on the firm&apos;s total.</p>}
+        {!isNew && !entry.erpBill && entry.source !== 'manual' && <p className="text-xs text-slate-500">Added from an upload ({SOURCE_LABEL[entry.source] || entry.source}).</p>}
       </form>
     </Modal>
   );

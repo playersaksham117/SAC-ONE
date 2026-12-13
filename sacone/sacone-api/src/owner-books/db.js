@@ -107,6 +107,15 @@ const SCHEMA = [
     PRIMARY KEY (month, line_key)
   );
   `,
+  // each ERP bill's profit as an income entry (bill number and date); `edited` keeps the owner's edit
+  // through later refreshes, and a deleted bill entry is remembered so it is not added again
+  `
+  ALTER TABLE ob_entries ADD COLUMN erp_firm_id TEXT;
+  ALTER TABLE ob_entries ADD COLUMN erp_ref TEXT;
+  ALTER TABLE ob_entries ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_ob_entries_erp_ref ON ob_entries (erp_ref) WHERE erp_ref IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS ob_erp_bill_skips (erp_ref TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+  `,
 ];
 
 let db = null;

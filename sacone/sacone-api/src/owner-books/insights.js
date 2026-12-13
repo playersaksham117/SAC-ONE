@@ -155,12 +155,29 @@ export class OwnerInsights {
     }
     // the owner's own entries are not per firm: they count only in the all-firms view
     if (!firm) {
-      for (const e of this.db.prepare(`SELECT entry_date AS day, kind, SUM(amount) AS a FROM ob_entries WHERE entry_date BETWEEN ? AND ? GROUP BY day, kind`).all(f, t)) {
+      for (const e of this.db.prepare(`SELECT entry_date AS day, kind, SUM(amount) AS a FROM ob_entries WHERE entry_date BETWEEN ? AND ? AND source != 'erp_bill' GROUP BY day, kind`).all(f, t)) {
         const r = rowOf(e.day);
         if (r) r[e.kind] += e.a;
       }
     }
 
+    // profit per row = the bill-profit entries (as the owner may have edited them), per firm
+    const billRows = this.db.prepare(`SELECT entry_date AS day, erp_firm_id AS firm, SUM(CASE WHEN kind = 'income' THEN amount ELSE -amount END) AS a
+      FROM ob_entries WHERE source = 'erp_bill' AND entry_date BETWEEN ? AND ?${firm ? ' AND erp_firm_id = ?' : ''} GROUP BY day, firm`).all(f, t, ...(firm ? [firm] : []));
+    if (billRows.length) {
+      firmGross.clear();
+      const gross = new Map();
+      for (const b of billRows) {
+        const r = rowOf(b.day);
+        if (!r) continue;
+        const g = firmGross.get(r.key) || {};
+        g[b.firm] = (g[b.firm] || 0) + b.a;
+        firmGross.set(r.key, g);
+        gross.set(r.key, (gross.get(r.key) || 0) + b.a);
+      }
+      // cost of goods follows: net sales less the bill profits
+      for (const r of rows.values()) r.cogs = r.sales - r.returnSales - (gross.get(r.key) || 0);
+    }
     const list = [...rows.values()].map(finish);
     for (const r of list) r.firmGross = Object.fromEntries(Object.entries(firmGross.get(r.key) || {}).map(([k, v]) => [k, round2(v)]));
     const total = finish(list.reduce((acc, r) => {
@@ -179,6 +196,11 @@ export class OwnerInsights {
         firmId: x.firm_id, name: x.name, invoices: x.invoices, netSales: round2(x.sales - x.returns), gst: round2(x.gst),
         cogs: round2(x.cogs), grossProfit: round2(x.sales - x.returns - x.cogs), noCostValue: round2(x.no_cost),
       }));
+    if (billRows.length) {
+      const byFirm = new Map();
+      for (const b of billRows) byFirm.set(b.firm, (byFirm.get(b.firm) || 0) + b.a);
+      for (const x of perFirm) { x.grossProfit = round2(byFirm.get(x.firmId) || 0); x.cogs = round2(x.netSales - x.grossProfit); }
+    }
 
     const order = ['sale', 'receipt', 'refund', 'supplier', 'commission', 'transfer'];
     return {
@@ -221,7 +243,7 @@ export class OwnerInsights {
 
   #actuals(from, to) {
     const out = new Map();
-    for (const r of this.db.prepare(`SELECT kind, category_id, SUM(amount) AS a FROM ob_entries WHERE entry_date BETWEEN ? AND ? GROUP BY kind, category_id`).all(from, to)) {
+    for (const r of this.db.prepare(`SELECT kind, category_id, SUM(amount) AS a FROM ob_entries WHERE entry_date BETWEEN ? AND ? AND source != 'erp_bill' GROUP BY kind, category_id`).all(from, to)) {
       out.set(r.category_id || `none:${r.kind}`, r.a);
     }
     const s = this.db.prepare('SELECT COALESCE(SUM(taxable - return_taxable), 0) AS a FROM ob_erp_sales_daily WHERE day BETWEEN ? AND ?').get(from, to);

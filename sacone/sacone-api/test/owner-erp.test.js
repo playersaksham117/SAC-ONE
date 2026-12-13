@@ -255,10 +255,37 @@ test('tax per firm: each firm pays on its own profit; its profit after tax is in
   const g = p.incomeGroups.find((x) => x.group === 'Business Active Income');
   const sarthi = g.categories.find((c) => c.fromErp && c.firm === 'SARTHI ENTERPRISES');
   assert.deepEqual([sarthi.id, sarthi.name, sarthi.total], [cat.id, 'Sarthi Goods & Services SALES PROFITS', 629.8]);
-  assert.ok(p.incomeGroups.some((x) => x.categories.some((c) => c.name === 'TRIZON CORPORATION profit' && c.total === 629.8)));
+  assert.ok(p.incomeGroups.some((x) => x.categories.some((c) => /^TRIZON.*SALES PROFITS$/.test(c.name) && c.total === 629.8)));
   assert.equal(p.incomeWithFirms, Math.round((p.income + 1259.6) * 100) / 100);
 
   const r = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'month' });
   assert.deepEqual([r.total.tax, r.total.profitAfterTax], [80.4, p.profitAfterTax]);
   assert.deepEqual(r.perFirm.map((x) => [x.tax, x.profitAfterTax]), [[40.2, 629.8], [40.2, 629.8]]);
+});
+
+test('each bill\'s profit is an income entry (bill number, date); an edit is kept and a delete remembered through refreshes', () => {
+  const books = () => [{ firmId: 'f1', name: 'SARTHI ENTERPRISES', db: makeErp() }, { firmId: 'f2', name: 'TRIZON CORPORATION', db: makeErp() }];
+  refreshFromErp({ books: books() });
+  const list = () => ownerBooks.listEntries({ from: '2026-01-01', to: '2027-12-31', limit: 500 }).entries.filter((e) => e.erpBill);
+  const sarthi = () => list().filter((e) => e.category === 'Sarthi Goods & Services SALES PROFITS');
+  const before = sarthi();
+  assert.ok(before.length > 0);
+  assert.ok(before.every((e) => /^Bill /.test(e.note) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.kind === 'income'));
+  const gross = () => ownerBooks.profitAndLoss({ from: '2026-06-01', to: '2026-06-30', firmId: 'f1' }).tax.firms[0].grossProfit;
+  const june = before.filter((e) => e.date.startsWith('2026-06'));
+  assert.equal(Math.round(june.reduce((x, e) => x + e.amount, 0) * 100) / 100, gross());
+
+  // edit one bill: the profit follows, and a refresh keeps the edit
+  const one = june[0];
+  ownerBooks.updateEntry(one.id, { amount: one.amount + 1000 });
+  assert.equal(gross(), 670 + 1000);
+  refreshFromErp({ books: books() });
+  assert.equal(list().find((e) => e.id === one.id).amount, one.amount + 1000);
+  assert.equal(list().find((e) => e.id === one.id).edited, true);
+
+  // delete one bill: it stays deleted after a refresh
+  const other = june[1] || before.find((e) => e.id !== one.id);
+  ownerBooks.deleteEntries([other.id]);
+  refreshFromErp({ books: books() });
+  assert.equal(list().some((e) => e.note === other.note && e.category === other.category), false);
 });

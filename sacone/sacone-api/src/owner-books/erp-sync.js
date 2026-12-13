@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import { nowIso } from '../core/utils.js';
 import { firmDatabasePath, getCoreDatabase, getFirmDatabase } from '../database/connection.js';
@@ -106,6 +107,7 @@ export function summariseFirm(db) {
     flows.set(key, f);
   };
   const saleDay = `date(COALESCE(s.completed_at, s.created_at), ${IST})`;
+  const bills = new Map();
 
   if (hasTable(db, 'pos_sales')) {
     for (const r of db.prepare(`
@@ -118,16 +120,23 @@ export function summariseFirm(db) {
     // cost of goods: every sold line on its sale day, returned quantity taken back on the return day
     const history = purchaseHistory(db);
     const lines = db.prepare(`
-      SELECT si.id, si.product_id, si.quantity, si.taxable_amount, si.cost_amount, p.purchase_price AS master_price, ${saleDay} AS day
+      SELECT si.id, si.sale_id, si.product_id, si.quantity, si.taxable_amount, si.cost_amount, p.purchase_price AS master_price, ${saleDay} AS day
       FROM pos_sale_items si JOIN pos_sales s ON s.id = si.sale_id LEFT JOIN products p ON p.id = si.product_id
       WHERE s.status != 'voided'`).all();
     const unit = new Map();
+    // each bill: number, date and profit (sale value less cost; returns taken off the same bill)
+    const numberCol = db.prepare('PRAGMA table_info(pos_sales)').all().some((c) => c.name === 'invoice_number') ? 's.invoice_number' : 'NULL';
+    for (const b of db.prepare(`SELECT s.id, ${numberCol} AS number, ${saleDay} AS day, s.taxable_amount AS taxable FROM pos_sales s WHERE s.status != 'voided'`).all()) {
+      bills.set(b.id, { ref: b.id, number: b.number || b.id.slice(0, 8), day: b.day, profit: Number(b.taxable) || 0 });
+    }
     for (const l of lines) {
       const qty = Number(l.quantity) || 0;
       if (qty <= 0) continue;
       const cost = unitCostOf(l, history);
       const soldAt = Number(l.taxable_amount) / qty;
-      unit.set(l.id, { cost, soldAt });
+      unit.set(l.id, { cost, soldAt, saleId: l.sale_id });
+      const bill = bills.get(l.sale_id);
+      if (bill) bill.profit -= cost == null ? Number(l.taxable_amount) : cost * qty;
       const d = day(l.day);
       if (cost == null) {
         d.cogs += Number(l.taxable_amount);
@@ -152,6 +161,8 @@ export function summariseFirm(db) {
         if (!u) continue;
         const d = day(ri.d);
         const qty = Number(ri.quantity) || 0;
+        const bill = bills.get(u.saleId);
+        if (bill && u.cost != null) bill.profit -= (Number(ri.taxable_amount) || u.soldAt * qty) - u.cost * qty;
         if (u.cost == null) {
           // a zero-profit line comes back at what it was sold for
           const back = Number(ri.taxable_amount) || u.soldAt * qty;
@@ -229,6 +240,7 @@ export function summariseFirm(db) {
     }),
     flows: [...flows.values()].filter((f) => f.day && round2(f.amount)).map((f) => ({ ...f, amount: round2(f.amount) })),
     purchases: purchases.filter((p) => p.day).map((p) => ({ ...p, taxable: round2(p.taxable), gst: round2(p.gst), total: round2(p.total) })),
+    bills: [...bills.values()].filter((b) => b.day).map((b) => ({ ...b, profit: round2(b.profit) })),
   };
 }
 
@@ -260,6 +272,7 @@ export function refreshFromErp({ books = erpBooks() } = {}) {
       for (const r of summary.flows) f.run(b.firmId, r.day, r.mode, r.direction, r.source, r.amount, r.count);
       const p = ob.prepare('INSERT INTO ob_erp_purchases_daily (firm_id, day, bills, taxable, gst, total) VALUES (?, ?, ?, ?, ?, ?)');
       for (const r of summary.purchases) p.run(b.firmId, r.day, r.bills, r.taxable, r.gst, r.total);
+      syncBillEntries(ob, b, summary.bills || [], now);
     })();
     result.push({ firmId: b.firmId, name: b.name, error, days: summary?.sales.length ?? 0 });
   }
@@ -274,6 +287,61 @@ export function refreshFromErp({ books = erpBooks() } = {}) {
   }
   ob.prepare("INSERT INTO ob_settings (key, value) VALUES ('erp_refreshed_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(now);
   return { refreshedAt: now, firms: result };
+}
+
+/**
+ * The income category a firm's bill profits go under: one whose name has the firm's first word
+ * (e.g. "Sarthi Goods & Services SALES PROFITS"), else "<FIRM> SALES PROFITS" is made.
+ */
+export function firmIncomeCategory(ob, firmId, name, now = nowIso()) {
+  const word = String(name || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
+  const cats = ob.prepare("SELECT id, name FROM ob_categories WHERE kind = 'income'").all();
+  const found = word ? cats.find((c) => c.name.toLowerCase().includes(word)) : null;
+  if (found) return found.id;
+  const id = crypto.randomUUID();
+  ob.prepare("INSERT INTO ob_categories (id, kind, name, group_name, created_at) VALUES (?, 'income', ?, 'Business Active Income', ?)")
+    .run(id, `${name} SALES PROFITS`.slice(0, 80), now);
+  return id;
+}
+
+/** Where bills sold below cost go (an expense: a loss on a bill). */
+function lossCategory(ob, now) {
+  const name = 'Bills sold below cost';
+  const c = ob.prepare("SELECT id FROM ob_categories WHERE kind = 'expense' AND name = ? COLLATE NOCASE").get(name);
+  if (c) return c.id;
+  const id = crypto.randomUUID();
+  ob.prepare("INSERT INTO ob_categories (id, kind, name, group_name, created_at) VALUES (?, 'expense', ?, 'Business Losses', ?)").run(id, name, now);
+  return id;
+}
+
+/**
+ * Each bill's profit as an entry: income "Bill <number>" on the bill's date under the firm's
+ * category (a loss: an expense under "Bills sold below cost"). An entry the owner edited is kept as
+ * edited; one the owner deleted is not added again; a bill voided in the ERP is taken out.
+ */
+function syncBillEntries(ob, firm, bills, now) {
+  const incomeCat = firmIncomeCategory(ob, firm.firmId, firm.name, now);
+  let lossCat = null;
+  const skipped = new Set(ob.prepare('SELECT erp_ref FROM ob_erp_bill_skips').all().map((r) => r.erp_ref));
+  const existing = new Map(ob.prepare('SELECT id, erp_ref, edited FROM ob_entries WHERE erp_firm_id = ?').all(firm.firmId).map((r) => [r.erp_ref, r]));
+  const ins = ob.prepare(`INSERT INTO ob_entries (id, entry_date, kind, amount, category_id, note, source, fingerprint, created_at, updated_at, erp_firm_id, erp_ref, edited)
+    VALUES (?, ?, ?, ?, ?, ?, 'erp_bill', ?, ?, ?, ?, ?, 0)`);
+  const upd = ob.prepare('UPDATE ob_entries SET entry_date = ?, kind = ?, amount = ?, category_id = ?, note = ?, fingerprint = ?, updated_at = ? WHERE id = ?');
+  const seen = new Set();
+  for (const bill of bills) {
+    const b = { ...bill, ref: `${firm.firmId}|${bill.ref}` }; // a bill is known by firm and sale
+    seen.add(b.ref);
+    if (skipped.has(b.ref)) continue;
+    const loss = b.profit < 0;
+    if (loss && !lossCat) lossCat = lossCategory(ob, now);
+    const row = [b.day, loss ? 'expense' : 'income', Math.abs(b.profit), loss ? lossCat : incomeCat, `Bill ${b.number}`];
+    const fp = `erp|${b.ref}`;
+    const old = existing.get(b.ref);
+    if (!old) ins.run(crypto.randomUUID(), ...row, fp, now, now, firm.firmId, b.ref);
+    else if (!old.edited) upd.run(...row, fp, now, old.id);
+  }
+  const del = ob.prepare('DELETE FROM ob_entries WHERE id = ?');
+  for (const [ref, r] of existing) if (!seen.has(ref) && !r.edited) del.run(r.id);
 }
 
 export const ERP_REFRESH_EVERY_MS = 60 * 60 * 1000;
