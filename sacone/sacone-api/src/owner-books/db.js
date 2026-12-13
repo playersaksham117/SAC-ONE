@@ -116,6 +116,16 @@ const SCHEMA = [
   CREATE UNIQUE INDEX IF NOT EXISTS idx_ob_entries_erp_ref ON ob_entries (erp_ref) WHERE erp_ref IS NOT NULL;
   CREATE TABLE IF NOT EXISTS ob_erp_bill_skips (erp_ref TEXT PRIMARY KEY, created_at TEXT NOT NULL);
   `,
+  // opening balances of each firm's cash / UPI / bank accounts in the ERP (for cash in hand)
+  `
+  CREATE TABLE IF NOT EXISTS ob_erp_openings (
+    firm_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    opening REAL NOT NULL DEFAULT 0,
+    accounts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (firm_id, mode)
+  );
+  `,
 ];
 
 let db = null;

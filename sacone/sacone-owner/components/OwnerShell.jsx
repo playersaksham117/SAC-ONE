@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth-context';
 
 const NAV = [
   { href: '/dashboard', label: 'Dashboard', icon: '🏠' },
+  { href: '/cash', label: 'Cash', icon: '💵' },
   { href: '/pnl', label: 'Profit & Loss', icon: '📊' },
   { href: '/reports', label: 'Reports', icon: '📈' },
   { href: '/budget', label: 'Budget', icon: '🎯' },

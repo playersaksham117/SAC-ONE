@@ -349,6 +349,78 @@ export class OwnerInsights {
     }
     return { fy: y, label: fyLabel(y), months };
   }
+
+  // ── cash in hand and the daily cash book ─────────────────────────────────
+  /**
+   * Cash (or UPI, or bank) day by day: opening, what came in and went out by source, closing.
+   * Starts from the ERP accounts' opening balances, then the ERP money flows; in the all-firms view
+   * your own entries in categories named "Cash …", "UPI …" or "Bank …" count too.
+   */
+  cashBook({ mode = 'cash', from, to, firmId } = {}) {
+    const m = ['cash', 'upi', 'bank'].includes(mode) ? mode : 'cash';
+    const [f, t] = checkRange(from, to);
+    if (Math.round((toDate(t) - toDate(f)) / 864e5) > 800) throw new AppError('Choose up to two years at a time', 400, 'RANGE_TOO_LONG');
+    const firm = firmId && firmId !== 'all' ? String(firmId) : null;
+    const ff = this.#firmFilter(firm);
+    const db = this.db;
+    const firms = db.prepare('SELECT firm_id, name FROM ob_erp_firms ORDER BY name').all();
+    const openingOf = (id) => db.prepare('SELECT COALESCE(SUM(opening), 0) AS a FROM ob_erp_openings WHERE mode = ?' + (id ? ' AND firm_id = ?' : '')).get(m, ...(id ? [id] : [])).a;
+    const flowsUpTo = (id, before, inclusive) => db.prepare(`SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS a
+      FROM ob_erp_flows_daily WHERE mode = ? AND day ${inclusive ? '<=' : '<'} ?${id ? ' AND firm_id = ?' : ''}`).get(m, before, ...(id ? [id] : [])).a;
+    const ownCat = `(c.name LIKE '${m === 'upi' ? 'UPI' : m === 'bank' ? 'Bank' : 'Cash'}%')`;
+    const ownUpTo = (before, inclusive) => db.prepare(`SELECT COALESCE(SUM(CASE WHEN e.kind = 'income' THEN e.amount ELSE -e.amount END), 0) AS a
+      FROM ob_entries e JOIN ob_categories c ON c.id = e.category_id WHERE e.source != 'erp_bill' AND ${ownCat} AND e.entry_date ${inclusive ? '<=' : '<'} ?`).get(before).a;
+
+    const opening = openingOf(firm) + flowsUpTo(firm, f, false) + (firm ? 0 : ownUpTo(f, false));
+    const days = new Map();
+    const dayOf = (d) => {
+      if (!days.has(d)) days.set(d, { day: d, in: {}, out: {}, inTotal: 0, outTotal: 0 });
+      return days.get(d);
+    };
+    for (let d = f; d <= t; d = addDays(d, 1)) dayOf(d);
+    for (const r of db.prepare(`SELECT day, direction, source, SUM(amount) AS a, SUM(count) AS n FROM ob_erp_flows_daily
+      WHERE mode = ? AND day BETWEEN ? AND ?${ff.sql} GROUP BY day, direction, source`).all(m, f, t, ...ff.args)) {
+      const d = dayOf(r.day);
+      d[r.direction][r.source] = (d[r.direction][r.source] || 0) + r.a;
+    }
+    if (!firm) {
+      for (const r of db.prepare(`SELECT e.entry_date AS day, e.kind, SUM(e.amount) AS a FROM ob_entries e JOIN ob_categories c ON c.id = e.category_id
+        WHERE e.source != 'erp_bill' AND ${ownCat} AND e.entry_date BETWEEN ? AND ? GROUP BY e.entry_date, e.kind`).all(f, t)) {
+        const d = dayOf(r.day);
+        const dir = r.kind === 'income' ? 'in' : 'out';
+        d[dir].own = (d[dir].own || 0) + r.a;
+      }
+    }
+    let bal = opening;
+    const list = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map((d) => {
+      for (const k of ['in', 'out']) for (const s of Object.keys(d[k])) d[k][s] = round2(d[k][s]);
+      d.inTotal = round2(Object.values(d.in).reduce((s, x) => s + x, 0));
+      d.outTotal = round2(Object.values(d.out).reduce((s, x) => s + x, 0));
+      d.opening = round2(bal);
+      bal += d.inTotal - d.outTotal;
+      d.closing = round2(bal);
+      d.net = round2(d.inTotal - d.outTotal);
+      return d;
+    });
+    const sum = (k) => {
+      const out = {};
+      for (const d of list) for (const [s, a] of Object.entries(d[k])) out[s] = round2((out[s] || 0) + a);
+      return out;
+    };
+    const today = isoOf(new Date(Date.now() + 330 * 60000));
+    const balanceOf = (id, upTo) => round2(openingOf(id) + flowsUpTo(id, upTo, true) + (id ? 0 : ownUpTo(upTo, true)));
+    return {
+      mode: m, from: f, to: t, firmId: firm,
+      opening: round2(opening), closing: round2(bal),
+      in: sum('in'), out: sum('out'),
+      inTotal: round2(list.reduce((s, d) => s + d.inTotal, 0)), outTotal: round2(list.reduce((s, d) => s + d.outTotal, 0)),
+      days: list,
+      inHand: { asOf: today, total: balanceOf(firm, today),
+        firms: (firm ? firms.filter((x) => x.firm_id === firm) : firms).map((x) => ({ firmId: x.firm_id, name: x.name, opening: round2(openingOf(x.firm_id)), balance: round2(openingOf(x.firm_id) + flowsUpTo(x.firm_id, today, true)) })),
+        own: firm ? null : round2(ownUpTo(today, true)) },
+      erp: this.erpStatus(),
+    };
+  }
 }
 
 export const ownerInsights = new OwnerInsights();

@@ -231,6 +231,20 @@ export function summariseFirm(db) {
     }
   }
 
+  // opening balances of the cash / UPI / bank accounts (cash in hand starts from these)
+  const accCols = hasTable(db, 'financial_payment_accounts') ? new Set(db.prepare('PRAGMA table_info(financial_payment_accounts)').all().map((c) => c.name)) : null;
+  const openings = accCols
+    ? db.prepare(`SELECT account_type AS t, SUM(${accCols.has('opening_balance') ? 'COALESCE(opening_balance, 0)' : '0'}) AS a, COUNT(*) AS n
+        FROM financial_payment_accounts WHERE ${accCols.has('is_active') ? 'COALESCE(is_active, 1) = 1' : '1'} GROUP BY t`).all()
+      .reduce((acc, r) => {
+        const m = modeOf(r.t);
+        if (m === 'credit') return acc;
+        acc[m] = acc[m] || { mode: m, opening: 0, accounts: 0 };
+        acc[m].opening += Number(r.a) || 0; acc[m].accounts += r.n;
+        return acc;
+      }, {})
+    : {};
+
   const purchases = hasTable(db, 'supplier_bills')
     ? db.prepare(`SELECT substr(bill_date, 1, 10) AS day, COUNT(*) AS bills, SUM(grand_total - gst_amount) AS taxable, SUM(gst_amount) AS gst, SUM(grand_total) AS total
         FROM supplier_bills WHERE status != 'cancelled' GROUP BY day`).all()
@@ -244,6 +258,7 @@ export function summariseFirm(db) {
     }),
     flows: [...flows.values()].filter((f) => f.day && round2(f.amount)).map((f) => ({ ...f, amount: round2(f.amount) })),
     purchases: purchases.filter((p) => p.day).map((p) => ({ ...p, taxable: round2(p.taxable), gst: round2(p.gst), total: round2(p.total) })),
+    openings: Object.values(openings).map((o) => ({ ...o, opening: round2(o.opening) })),
     bills: [...bills.values()].filter((b) => b.day).map((b) => ({ ...b, profit: round2(b.profit), sale: round2(b.sale) })),
   };
 }
@@ -276,6 +291,9 @@ export function refreshFromErp({ books = erpBooks() } = {}) {
       for (const r of summary.flows) f.run(b.firmId, r.day, r.mode, r.direction, r.source, r.amount, r.count);
       const p = ob.prepare('INSERT INTO ob_erp_purchases_daily (firm_id, day, bills, taxable, gst, total) VALUES (?, ?, ?, ?, ?, ?)');
       for (const r of summary.purchases) p.run(b.firmId, r.day, r.bills, r.taxable, r.gst, r.total);
+      ob.prepare('DELETE FROM ob_erp_openings WHERE firm_id = ?').run(b.firmId);
+      const o = ob.prepare('INSERT INTO ob_erp_openings (firm_id, mode, opening, accounts) VALUES (?, ?, ?, ?)');
+      for (const r of summary.openings || []) o.run(b.firmId, r.mode, r.opening, r.accounts);
       syncBillEntries(ob, b, summary.bills || [], now);
     })();
     result.push({ firmId: b.firmId, name: b.name, error, days: summary?.sales.length ?? 0 });
@@ -285,7 +303,7 @@ export function refreshFromErp({ books = erpBooks() } = {}) {
   for (const r of ob.prepare('SELECT firm_id FROM ob_erp_firms').all()) {
     if (!keep.has(r.firm_id)) {
       ob.transaction(() => {
-        for (const t of ['ob_erp_sales_daily', 'ob_erp_flows_daily', 'ob_erp_purchases_daily', 'ob_erp_firms']) ob.prepare(`DELETE FROM ${t} WHERE firm_id = ?`).run(r.firm_id);
+        for (const t of ['ob_erp_sales_daily', 'ob_erp_flows_daily', 'ob_erp_purchases_daily', 'ob_erp_openings', 'ob_erp_firms']) ob.prepare(`DELETE FROM ${t} WHERE firm_id = ?`).run(r.firm_id);
       })();
     }
   }

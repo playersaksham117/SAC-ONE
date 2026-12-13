@@ -308,3 +308,31 @@ test('bill income can be a % of each bill\'s sale value (before GST, less return
   assert.throws(() => saveBillIncomeRule({ basis: 'sale', percent: 10, docTypes: ['bogus'] }), /Bill types/);
   saveBillIncomeRule({ basis: 'profit' });
 });
+
+test('cash in hand: opening balance of the cash accounts, then each day in and out, with own "Cash …" entries', () => {
+  const erp = () => {
+    const db = makeErp();
+    db.exec("ALTER TABLE financial_payment_accounts ADD COLUMN opening_balance REAL; INSERT INTO financial_payment_accounts (id, account_type, opening_balance) VALUES ('cashacc', 'cash', 5000)");
+    return db;
+  };
+  refreshFromErp({ books: [{ firmId: 'c1', name: 'CASHFIRM', db: erp() }] });
+  const flows = summariseFirm(erp()).flows.filter((x) => x.mode === 'cash');
+  const net = Math.round(flows.reduce((s, x) => s + (x.direction === 'in' ? x.amount : -x.amount), 0) * 100) / 100;
+  const book = ownerInsights.cashBook({ mode: 'cash', from: '2026-01-01', to: '2027-12-31', firmId: 'c1' });
+  assert.equal(book.opening, 5000);
+  assert.equal(book.closing, Math.round((5000 + net) * 100) / 100);
+  assert.equal(book.inHand.total, book.closing);
+  // each day: closing = opening + in − out, and the next day opens with it
+  for (let i = 0; i < book.days.length; i += 1) {
+    const d = book.days[i];
+    assert.equal(d.closing, Math.round((d.opening + d.inTotal - d.outTotal) * 100) / 100);
+    if (i) assert.equal(d.opening, book.days[i - 1].closing);
+  }
+  // own entries in a "Cash …" category count in the all-firms view only
+  const cat = ownerBooks.createCategory({ kind: 'expense', name: 'Cash Expense' });
+  ownerBooks.createEntry({ kind: 'expense', categoryId: cat.id, amount: 300, date: '2026-06-15' });
+  const day = ownerInsights.cashBook({ mode: 'cash', from: '2026-06-15', to: '2026-06-15' }).days[0];
+  assert.equal(day.out.own, 300);
+  assert.equal(ownerInsights.cashBook({ mode: 'cash', from: '2026-06-15', to: '2026-06-15', firmId: 'c1' }).days[0].out.own, undefined);
+  assert.throws(() => ownerInsights.cashBook({ from: '2020-01-01', to: '2026-01-01' }), /two years/);
+});
