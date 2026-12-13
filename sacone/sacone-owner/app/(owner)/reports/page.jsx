@@ -131,8 +131,8 @@ export default function ReportsPage() {
           )}
 
           <ChartCard className="mb-4" title={`Tax for ${by === 'year' ? 'these years' : fyLabel(fy)}`}>
-            <TaxFlow profit={t.profitBeforeTax} taxAmount={t.tax} label={taxLabel}
-              note={data.tax?.effective ? 'With a slab set, the whole period is taxed by the slabs, and each row carries the same effective rate.' : null} />
+            <TaxFlow profit={t.profitBeforeTax} taxAmount={t.tax} base={Math.max(0, t.grossProfit)} label={taxLabel}
+              note={`Taken on each firm's own profit; your own income and expenses are not taxed again.${data.tax?.effective ? ' With a slab set, each firm is taxed by the slabs on its total, at the same effective rate in each row.' : ''}`} />
             <div className="mt-4"><TaxChooser tax={tax} /></div>
           </ChartCard>
 

@@ -41,10 +41,9 @@ export default function ProfitAndLossPage() {
   const prevRange = previousRange(period, range);
   const [withErp, setWithErp] = useState(true);
   const [tick, setTick] = useState(0);
-  // Profit after tax: the rate this period's tax works out to (exactly your % when you use your own
-  // rate), applied to any profit; a loss pays no tax.
-  const taxRate = tax && pnl?.netProfit > 0 ? tax.total / pnl.netProfit : (tax?.set?.id === 'percent' ? tax.set.percent / 100 : 0);
-  const afterTax = (v) => { const n = Number(v) || 0; return n > 0 ? Math.round((n - n * taxRate) * 100) / 100 : n; };
+  // Tax is taken on each firm's own profit (worked out by the API); your own income and expenses
+  // are not taxed again.
+  const firmTaxTotal = pnl?.tax?.total || 0;
 
   const thisFy = fyStart(today());
   const years = useMemo(() => {
@@ -76,7 +75,8 @@ export default function ProfitAndLossPage() {
   const mode = taxPref.pref?.mode;
   useEffect(() => {
     if (!pnl || !mode) return;
-    books.get('/tax', { profit: pnl.netProfit, setId: mode }).then(setTax).catch(() => setTax(null));
+    const firmProfit = (pnl.tax?.firms || []).reduce((s, x) => s + Math.max(0, x.grossProfit), 0);
+    books.get('/tax', { profit: firmProfit, setId: mode }).then(setTax).catch(() => setTax(null));
   }, [pnl, mode, taxPref.pref?.percent]);
 
   const set = (patch) => setPeriod((p) => ({ ...p, ...patch }));
@@ -154,9 +154,9 @@ export default function ProfitAndLossPage() {
               delta={prev ? change(pnl.income, prev.income) : null} deltaLabel={vsLabel(period)} />
             <KpiCard label="Expenses" value={pnl.expense} dot={COLORS.expense} goodWhen="down"
               delta={prev ? change(pnl.expense, prev.expense) : null} deltaLabel={vsLabel(period)} />
-            <KpiCard label={pnl.netProfit >= 0 ? 'Profit after tax' : 'Loss'} value={afterTax(pnl.netProfit)} tone={pnl.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'} dot={COLORS.profit}
-              delta={prev ? change(afterTax(pnl.netProfit), afterTax(prev.netProfit)) : null} deltaLabel={vsLabel(period)}
-              hint={tax && tax.total ? `Tax ${rupees(tax.total)} (${tax.set.id === 'percent' ? `${tax.set.percent}%` : tax.set.name})` : null} />
+            <KpiCard label={pnl.profitAfterTax >= 0 ? 'Profit after tax' : 'Loss'} value={pnl.profitAfterTax} tone={pnl.profitAfterTax >= 0 ? 'text-emerald-600' : 'text-rose-600'} dot={COLORS.profit}
+              delta={prev ? change(pnl.profitAfterTax, prev.profitAfterTax) : null} deltaLabel={vsLabel(period)}
+              hint={firmTaxTotal ? `Tax ${rupees(firmTaxTotal)} (${pnl.tax.mode === 'percent' ? `${pnl.tax.ratePercent}%` : pnl.tax.label} on each firm's profit)` : null} />
             {!pnl.erp && <div className="hidden lg:block" />}
           </div>
 
@@ -170,7 +170,7 @@ export default function ProfitAndLossPage() {
           ) : (
             <>
               <div className="mb-4 grid gap-4 lg:grid-cols-2">
-                <GroupTable title="Income" groups={pnl.incomeGroups} total={pnl.income} range={range} tone="text-emerald-700" />
+                <GroupTable title="Income" groups={pnl.incomeGroups} total={pnl.incomeWithFirms ?? pnl.income} range={range} tone="text-emerald-700" />
                 <GroupTable title="Expenses" groups={pnl.expenseGroups} total={pnl.expense} range={range} tone="text-rose-700" />
               </div>
 
@@ -180,8 +180,8 @@ export default function ProfitAndLossPage() {
                     <CompareBars data={pnl.months.map((m) => ({ label: showMonth(m.month), gross: m.grossProfit || 0, income: m.income, expense: m.expense }))}
                       series={[...(pnl.erp ? [{ key: 'gross', name: 'Gross profit', color: COLORS.profit }] : []), { key: 'income', name: pnl.erp ? 'Other income' : 'Income', color: COLORS.income }, { key: 'expense', name: 'Expenses', color: COLORS.expense }]} />
                   </ChartCard>
-                  <ChartCard title="Profit after tax" value={afterTax(pnl.netProfit)} valueTone={pnl.netProfit < 0 ? 'text-rose-600' : 'text-emerald-600'} hint="Month by month">
-                    <TrendChart data={pnl.months.map((m) => ({ label: showMonth(m.month), net: afterTax(m.netProfit ?? m.profit) }))} series={[{ key: 'net', name: 'Profit after tax', color: COLORS.profit }]} />
+                  <ChartCard title="Profit after tax" value={pnl.profitAfterTax} valueTone={pnl.profitAfterTax < 0 ? 'text-rose-600' : 'text-emerald-600'} hint="Month by month">
+                    <TrendChart data={pnl.months.map((m) => ({ label: showMonth(m.month), net: m.profitAfterTax ?? m.netProfit ?? m.profit }))} series={[{ key: 'net', name: 'Profit after tax', color: COLORS.profit }]} />
                   </ChartCard>
                 </div>
               )}
@@ -191,9 +191,19 @@ export default function ProfitAndLossPage() {
           <div className="card">
             <div className="mb-3">
               <h3 className="text-sm font-semibold text-slate-700">Tax on this profit (estimate)</h3>
-              <p className="text-xs text-slate-500">By your own percentage, or by a slab set. Edit the slab sets under Categories &amp; Slabs.</p>
+              <p className="text-xs text-slate-500">Taken on each firm&apos;s own profit; your own income and expenses are not taxed again. By your own percentage, or by a slab set (Categories &amp; Slabs).</p>
             </div>
-            {tax && <TaxFlow profit={pnl.netProfit} taxAmount={tax.total} label={tax.set.id === 'percent' ? `${tax.set.percent}%` : tax.set.name} />}
+            {pnl.tax && <TaxFlow profit={pnl.netProfit} taxAmount={pnl.tax.total} base={pnl.tax.firms.reduce((s, x) => s + Math.max(0, x.grossProfit), 0)} label={pnl.tax.mode === 'percent' ? `${pnl.tax.ratePercent}% per firm` : `${pnl.tax.label}, per firm`} />}
+            {pnl.tax?.firms?.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm">
+                {pnl.tax.firms.map((x) => (
+                  <li key={x.firmId} className="flex flex-wrap justify-between gap-x-4 text-slate-600">
+                    <span>{x.name}</span>
+                    <span className="tabular-nums">profit {rupees(x.grossProfit)} − tax {rupees(x.tax)} = <b className="text-emerald-700">{rupees(x.profitAfterTax)}</b></span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="mt-4"><TaxChooser tax={taxPref} /></div>
             {tax && tax.set.id !== 'percent' && tax.lines.length > 0 && (
               <details className="mt-4">
@@ -323,7 +333,7 @@ function GroupTable({ title, groups, total, range, tone }) {
                       {g.categories.map((c) => (
                         <li key={c.id || 'none'}>
                           <Link href={entriesLink(c)} className="flex justify-between gap-3 text-sm text-slate-600 hover:text-brand-700">
-                            <span>{c.name} <span className="text-xs text-slate-400">({c.entries})</span></span>
+                            <span>{c.name} <span className="text-xs text-slate-400">{c.fromErp ? '(from ERP, after tax)' : `(${c.entries})`}</span></span>
                             <span className="tabular-nums">{inr(c.total)}</span>
                           </Link>
                         </li>

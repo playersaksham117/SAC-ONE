@@ -349,12 +349,47 @@ export class OwnerBooksService {
         .map((m) => ({ netSales: 0, cogs: 0, grossProfit: 0, ...m, netProfit: round2((m.grossProfit || 0) + m.income - m.expense) })));
     }
     const grossProfit = trading ? trading.grossProfit : 0;
+    const netProfit = round2(grossProfit + income - expense);
+
+    // Tax on each firm's own profit; each firm's profit after tax shows as income under its category.
+    const firm = firmId && firmId !== 'all' ? String(firmId) : null;
+    const firmMonths = trading ? this.db.prepare(`
+      SELECT substr(day, 1, 7) AS month, firm_id, SUM(taxable - return_taxable - cogs) AS gross
+      FROM ob_erp_sales_daily WHERE day BETWEEN ? AND ?${firm ? ' AND firm_id = ?' : ''} GROUP BY month, firm_id`).all(f, t, ...(firm ? [firm] : [])) : [];
+    const perMonth = new Map();
+    for (const r of firmMonths) {
+      if (!perMonth.has(r.month)) perMonth.set(r.month, {});
+      perMonth.get(r.month)[r.firm_id] = r.gross;
+    }
+    const ft = this.firmTax(months.map((m) => perMonth.get(m.month) || {}));
+    months.forEach((m, i) => {
+      const before = m.netProfit ?? m.profit;
+      Object.assign(m, { tax: ft.rows[i], profitAfterTax: round2(before - ft.rows[i]) });
+    });
+    const incomeGroups = list.filter((g) => g.kind === 'income');
+    const cats = this.db.prepare("SELECT id, name, group_name FROM ob_categories WHERE kind = 'income'").all();
+    let firmIncome = 0;
+    for (const x of ft.firms) {
+      const word = String(x.name || '').trim().split(/\s+/)[0]?.toLowerCase();
+      const cat = word ? cats.find((c) => c.name.toLowerCase().includes(word)) : null;
+      const groupName = cat?.group_name || cat?.name || 'Business Active Income';
+      let g = incomeGroups.find((y) => y.group.toLowerCase() === groupName.toLowerCase());
+      if (!g) { g = { kind: 'income', group: groupName, grouped: Boolean(cat?.group_name) || !cat, total: 0, categories: [] }; incomeGroups.push(g); }
+      g.categories.unshift({ id: cat?.id || null, name: cat?.name || `${x.name} profit`, total: x.profitAfterTax, entries: 0, fromErp: true, firm: x.name, tax: x.tax });
+      g.total = round2(g.total + x.profitAfterTax);
+      firmIncome += x.profitAfterTax;
+    }
+    incomeGroups.sort((a, b) => b.total - a.total);
     return {
       from: f, to: t, entries: count,
       income: round2(income), expense: round2(expense), profit: round2(income - expense),
       erp: trading,
-      netProfit: round2(grossProfit + income - expense),
-      incomeGroups: list.filter((g) => g.kind === 'income'),
+      netProfit,
+      tax: { total: ft.total, mode: ft.mode, label: ft.label, ratePercent: ft.ratePercent, firms: ft.firms },
+      profitAfterTax: round2(netProfit - ft.total),
+      firmIncome: round2(firmIncome),
+      incomeWithFirms: round2(income + firmIncome),
+      incomeGroups,
       expenseGroups: list.filter((g) => g.kind === 'expense'),
       months,
       firstDate: this.db.prepare('SELECT MIN(entry_date) AS d FROM ob_entries').get().d,
@@ -437,11 +472,51 @@ export class OwnerBooksService {
   /** The weekly / monthly / quarterly / yearly report with profit before tax → tax → profit after tax. */
   report(query = {}) {
     const r = ownerInsights.report(query);
-    const t = this.taxRows(r.rows.map((x) => x.netProfit), r.total.netProfit, query.taxMode);
-    r.rows.forEach((x, i) => Object.assign(x, t.rows[i]));
-    Object.assign(r.total, t.total);
-    r.tax = { mode: t.mode, label: t.label, ratePercent: t.ratePercent, effective: t.effective };
+    const ft = this.firmTax(r.rows.map((x) => x.firmGross || {}), query.taxMode);
+    r.rows.forEach((x, i) => Object.assign(x, { profitBeforeTax: x.netProfit, tax: ft.rows[i], profitAfterTax: round2(x.netProfit - ft.rows[i]) }));
+    Object.assign(r.total, { profitBeforeTax: r.total.netProfit, tax: ft.total, profitAfterTax: round2(r.total.netProfit - ft.total) });
+    const byFirm = new Map(ft.firms.map((x) => [x.firmId, x]));
+    for (const p of r.perFirm || []) Object.assign(p, { tax: byFirm.get(p.firmId)?.tax || 0, profitAfterTax: round2(p.grossProfit - (byFirm.get(p.firmId)?.tax || 0)) });
+    r.tax = { mode: ft.mode, label: ft.label, ratePercent: ft.ratePercent, effective: ft.mode !== 'percent', perFirm: true };
     return r;
+  }
+
+  /**
+   * Tax taken on each firm's own profit (the owner's own income and expenses are not taxed again).
+   * `rows` are periods, each { firmId: gross profit }. Each firm is taxed on its total for the whole
+   * span (a loss month lowers it), by your percentage or by the slabs; that tax is then spread over
+   * the periods in which the firm made a profit, so the rows add up to the total.
+   */
+  firmTax(rows, setId) {
+    const names = new Map(this.db.prepare('SELECT firm_id, name FROM ob_erp_firms').all().map((x) => [x.firm_id, x.name]));
+    const pos = (n) => Math.max(0, Number(n) || 0);
+    const totals = new Map();
+    for (const r of rows) for (const [id, g] of Object.entries(r)) totals.set(id, (totals.get(id) || 0) + (Number(g) || 0));
+    const probe = this.tax({ profit: 0, setId });
+    const firmTaxTotal = new Map();
+    const positive = new Map();
+    for (const [id, total] of totals) {
+      firmTaxTotal.set(id, this.tax({ profit: round2(total), setId }).total);
+      positive.set(id, rows.reduce((s, r) => s + pos(r[id]), 0));
+    }
+    const out = rows.map((r) => {
+      let tax = 0;
+      for (const [id, g] of Object.entries(r)) {
+        if (positive.get(id) > 0) tax += (firmTaxTotal.get(id) * pos(g)) / positive.get(id);
+      }
+      return round2(tax);
+    });
+    const firms = [...totals].map(([id, gross]) => {
+      const tax = round2(firmTaxTotal.get(id) || 0);
+      return { firmId: id, name: names.get(id) || id, grossProfit: round2(gross), tax, profitAfterTax: round2(gross - tax), ratePercent: gross > 0 ? round2((tax / gross) * 100) : 0 };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    const total = round2(firms.reduce((s, x) => s + x.tax, 0));
+    const grossPos = firms.reduce((s, x) => s + pos(x.grossProfit), 0);
+    return {
+      mode: probe.set.id, label: probe.set.name,
+      ratePercent: probe.set.id === 'percent' ? probe.set.percent : round2(grossPos > 0 ? (total / grossPos) * 100 : 0),
+      total, rows: out, firms,
+    };
   }
 
   /**

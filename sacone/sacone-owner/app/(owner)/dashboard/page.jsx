@@ -116,7 +116,7 @@ export default function DashboardPage() {
               delta={p && change(t.grossProfit, p.grossProfit)} deltaLabel={range.vs} hint={`What the goods cost: ${rupees(t.cogs)}`} dot={COLORS.profit} />
             <KpiCard label="Profit after tax" value={t.profitAfterTax} tone={t.profitAfterTax < 0 ? 'text-rose-600' : 'text-emerald-600'}
               delta={p && change(t.profitAfterTax, p.profitAfterTax)} deltaLabel={range.vs}
-              hint={[data.tax ? `Tax ${rupees(t.tax)} · ${data.tax.mode === 'percent' ? `my rate ${data.tax.ratePercent}%` : data.tax.label}` : '',
+              hint={[data.tax ? `Tax ${rupees(t.tax)} · ${data.tax.mode === 'percent' ? `${data.tax.ratePercent}% on each firm's profit` : data.tax.label}` : '',
                 firmId === 'all' ? `after your income ${rupees(t.income)} and expenses ${rupees(t.expense)}` : ''].filter(Boolean).join(' · ')} dot={COLORS.profit} />
           </div>
           {t.noCostValue > 0 && (
@@ -142,7 +142,7 @@ export default function DashboardPage() {
               hint="Net cash + UPI + bank: what came in less what went out">
               <CompareBars data={inOut} series={[{ key: 'in', name: 'Money in', color: COLORS.income }, { key: 'out', name: 'Money out', color: COLORS.expense }]} height={240} />
             </ChartCard>
-            <TaxCard profit={t.profitBeforeTax} tax={tax} onChanged={() => setTick((n) => n + 1)} title="Tax on this period's profit" />
+            <TaxCard profit={t.profitBeforeTax} taxAmount={t.tax} taxBase={Math.max(0, t.grossProfit)} taxLabel={data.tax ? (data.tax.mode === 'percent' ? `${data.tax.ratePercent}% per firm` : `${data.tax.label}, per firm`) : ''} tax={tax} onChanged={() => setTick((n) => n + 1)} title="Tax on this period's profit" />
           </div>
 
           <div className="mb-4 grid gap-4 lg:grid-cols-2">

@@ -226,7 +226,7 @@ test('reports: profit before tax → tax → profit after tax per period and in 
   // a fresh ERP copy: June sales 1,400 net, cost 730 → gross 670; one week with a loss
   refreshFromErp({ books: [{ firmId: 'f2', name: 'TRIZON', db: makeErp() }] });
   const r = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'week', firmId: 'f2' });
-  assert.deepEqual(r.tax, { mode: 'percent', label: 'My rate (25%)', ratePercent: 25, effective: false });
+  assert.deepEqual(r.tax, { mode: 'percent', label: 'My rate (25%)', ratePercent: 25, effective: false, perFirm: true });
   assert.deepEqual(r.rows.map((x) => [x.profitBeforeTax, x.tax, x.profitAfterTax]), [
     [320, 80, 240], [350, 87.5, 262.5], [0, 0, 0], [0, 0, 0], [0, 0, 0],
   ]);
@@ -234,4 +234,31 @@ test('reports: profit before tax → tax → profit after tax per period and in 
 
   const slab = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'month', firmId: 'f2', taxMode: 'firm' });
   assert.deepEqual([slab.tax.mode, slab.tax.effective, slab.total.tax], ['firm', true, 209.04]); // 30% + 4% cess
+});
+
+test('tax per firm: each firm pays on its own profit; its profit after tax is income under its category; own expenses are not taxed', () => {
+  refreshFromErp({ books: [{ firmId: 'f1', name: 'SARTHI ENTERPRISES', db: makeErp() }, { firmId: 'f2', name: 'TRIZON CORPORATION', db: makeErp() }] });
+  ownerBooks.saveTaxPref({ percent: 6, mode: 'percent' });
+  const cat = ownerBooks.createCategory({ kind: 'income', name: 'Sarthi Goods & Services SALES PROFITS', group: 'Business Active Income' });
+  const exp = ownerBooks.createCategory({ kind: 'expense', name: 'Shop Electricity' });
+  ownerBooks.createEntry({ kind: 'expense', categoryId: exp.id, amount: 100, date: '2026-06-10' });
+
+  const p = ownerBooks.profitAndLoss({ from: '2026-06-01', to: '2026-06-30' });
+  // each firm: June gross 670 → tax 6% = 40.2 → 629.8
+  assert.deepEqual(p.tax.firms.map((x) => [x.name, x.grossProfit, x.tax, x.profitAfterTax]),
+    [['SARTHI ENTERPRISES', 670, 40.2, 629.8], ['TRIZON CORPORATION', 670, 40.2, 629.8]]);
+  assert.equal(p.tax.total, 80.4);
+  // earlier tests left own entries in June too: own income and expenses are added, never taxed
+  assert.ok(p.expense >= 100);
+  assert.equal(p.netProfit, Math.round((1340 + p.income - p.expense) * 100) / 100);
+  assert.equal(p.profitAfterTax, Math.round((p.netProfit - 80.4) * 100) / 100);
+  const g = p.incomeGroups.find((x) => x.group === 'Business Active Income');
+  const sarthi = g.categories.find((c) => c.fromErp && c.firm === 'SARTHI ENTERPRISES');
+  assert.deepEqual([sarthi.id, sarthi.name, sarthi.total], [cat.id, 'Sarthi Goods & Services SALES PROFITS', 629.8]);
+  assert.ok(p.incomeGroups.some((x) => x.categories.some((c) => c.name === 'TRIZON CORPORATION profit' && c.total === 629.8)));
+  assert.equal(p.incomeWithFirms, Math.round((p.income + 1259.6) * 100) / 100);
+
+  const r = ownerBooks.report({ from: '2026-06-01', to: '2026-06-30', by: 'month' });
+  assert.deepEqual([r.total.tax, r.total.profitAfterTax], [80.4, p.profitAfterTax]);
+  assert.deepEqual(r.perFirm.map((x) => [x.tax, x.profitAfterTax]), [[40.2, 629.8], [40.2, 629.8]]);
 });

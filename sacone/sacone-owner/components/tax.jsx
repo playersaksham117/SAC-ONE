@@ -70,11 +70,13 @@ export function TaxChooser({ tax, onSaved, compact = false }) {
  * Tax → profit after tax, as two numbers and one bar showing how much of the profit goes in tax
  * (the owner sees profit after tax only). `result` is what /tax returns for this profit.
  */
-export function TaxFlow({ profit, taxAmount, label, note }) {
+export function TaxFlow({ profit, taxAmount, label, note, base }) {
   const before = Number(profit) || 0;
   const tax = Number(taxAmount) || 0;
   const after = before - tax;
-  const share = before > 0 ? Math.min(100, (tax / before) * 100) : 0;
+  // `base`: what the tax is taken on (the firms' profit), when that is not `profit`
+  const on = base != null ? Number(base) || 0 : before;
+  const share = on > 0 ? Math.min(100, (tax / on) * 100) : 0;
   return (
     <div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
@@ -89,8 +91,8 @@ export function TaxFlow({ profit, taxAmount, label, note }) {
             <div className="h-3" style={{ width: `${share}%`, background: COLORS.credit }} />
           </div>
           <div className="mt-1.5 flex justify-between text-xs text-slate-500">
-            <span>You keep {(100 - share).toFixed(0)}%</span>
-            <span>Tax takes {share.toFixed(share < 10 ? 1 : 0)}%</span>
+            <span>{base != null ? 'Firms keep' : 'You keep'} {(100 - share).toFixed(0)}%</span>
+            <span>Tax takes {share.toFixed(share < 10 ? 1 : 0)}%{base != null ? ' of the firms\' profit' : ''}</span>
           </div>
         </div>
       )}
@@ -114,7 +116,7 @@ function Arrow() {
 }
 
 /** A card that works out the tax on `profit` by the saved choice, with the chooser under it. */
-export function TaxCard({ profit, tax, onChanged, title = 'Tax on this profit' }) {
+export function TaxCard({ profit, taxAmount, taxBase, taxLabel, tax, onChanged, title = 'Tax on this profit' }) {
   const [result, setResult] = useState(null);
   const mode = tax.pref?.mode;
   const pct = tax.pref?.percent;
@@ -130,7 +132,9 @@ export function TaxCard({ profit, tax, onChanged, title = 'Tax on this profit' }
         <h3 className="text-sm font-medium text-slate-500">{title}</h3>
         <p className="text-xs text-slate-400">An estimate. Set your own percentage or pick a slab set.</p>
       </div>
-      {result && <TaxFlow profit={profit} taxAmount={result.total} label={result.set.id === 'percent' ? `${result.set.percent}%` : result.set.name} />}
+      {taxAmount != null
+        ? <TaxFlow profit={profit} taxAmount={taxAmount} base={taxBase} label={taxLabel} note="Taken on each firm's own profit; your own income and expenses are not taxed again." />
+        : result && <TaxFlow profit={profit} taxAmount={result.total} label={result.set.id === 'percent' ? `${result.set.percent}%` : result.set.name} />}
       <div className="mt-4"><TaxChooser tax={tax} onSaved={onChanged} /></div>
     </section>
   );

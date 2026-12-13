@@ -126,9 +126,14 @@ export class OwnerInsights {
     const ff = this.#firmFilter(firm);
 
     const sales = this.db.prepare(`SELECT * FROM ob_erp_sales_daily WHERE day BETWEEN ? AND ?${ff.sql}`).all(f, t, ...ff.args);
+    // each firm's gross profit per row: tax is taken on each firm's own profit
+    const firmGross = new Map();
     for (const s of sales) {
       const r = rowOf(s.day);
       if (!r) continue;
+      const g = firmGross.get(r.key) || {};
+      g[s.firm_id] = (g[s.firm_id] || 0) + s.taxable - s.return_taxable - s.cogs;
+      firmGross.set(r.key, g);
       r.invoices += s.invoices; r.sales += s.taxable; r.gst += s.gst; r.salesTotal += s.total; r.creditSales += s.credit;
       r.returns += s.returns; r.returnSales += s.return_taxable; r.returnGst += s.return_gst; r.returnTotal += s.return_total;
       r.cogs += s.cogs; r.noCostValue += s.no_cost_value;
@@ -157,6 +162,7 @@ export class OwnerInsights {
     }
 
     const list = [...rows.values()].map(finish);
+    for (const r of list) r.firmGross = Object.fromEntries(Object.entries(firmGross.get(r.key) || {}).map(([k, v]) => [k, round2(v)]));
     const total = finish(list.reduce((acc, r) => {
       for (const k of Object.keys(r)) if (typeof r[k] === 'number') acc[k] += r[k];
       for (const m of FLOW_MODES) { acc.flows[m].in += r.flows[m].in; acc.flows[m].out += r.flows[m].out; }
