@@ -17,6 +17,7 @@ import { appUpdateService, staffAppUpdateService } from '../services/app-updates
 import { signInLimit } from '../core/login-guard.js';
 import { posPairing } from '../services/pos-pairing.js';
 import { cashDrawerService } from '../services/cash-drawer.js';
+import { deliveryChallanService } from '../services/delivery-challans.js';
 
 /** Tables behind what a terminal pulls (catalogue, stock, customers, staff, settings). */
 const POS_PULL_TABLES = new Set([
@@ -181,6 +182,43 @@ posSyncRouter.post('/cash-drawer/open', asyncHandler(async (req, res) => {
   const userId = String(req.body?.userId || '');
   const staff = userId ? posSyncService.staffStatus(req.device, { ids: userId }).staff[0] : null;
   sendSuccess(res, await cashDrawerService.openFromTerminal(req.device, staff && { ...staff, id: userId }, req.body || {}));
+}));
+
+/**
+ * Delivery challans from the terminal (goods out without a sale: on approval, job work, sample).
+ * Online only: the ERP gives the challan its number and takes the stock out at once. Acts as the
+ * signed-in staff member (?userId= / body.userId) with their ERP role's permissions.
+ */
+function challanActor(req) {
+  const userId = String(req.body?.userId || req.query.userId || '');
+  const staff = userId ? posSyncService.staffStatus(req.device, { ids: userId }).staff[0] : null;
+  if (!staff?.isActive) throw new AppError('Sign in on SAC-POS again: this staff member may not use this terminal', 403);
+  const perms = staff.permissions;
+  const has = (key) => perms.includes('*') || perms.includes(key);
+  return { actor: { user: { id: userId, fullName: staff.fullName, email: staff.email || '' }, permissions: perms }, has };
+}
+posSyncRouter.get('/challans', asyncHandler(async (req, res) => {
+  const { actor, has } = challanActor(req);
+  if (!has('pos.sales.view') && !has('pos.sales.create')) throw new AppError('Not allowed to see delivery challans', 403);
+  const own = has('pos.sales.view') ? {} : { createdBy: actor.user.id };
+  const filters = { ...own, status: req.query.status, search: req.query.search, limit: req.query.limit || 100 };
+  sendSuccess(res, deliveryChallanService.list(filters, { ...actor, permissions: ['pos.sales.view'] }));
+}));
+posSyncRouter.get('/challans/:id', asyncHandler(async (req, res) => {
+  const { actor, has } = challanActor(req);
+  if (!has('pos.sales.view') && !has('pos.sales.create')) throw new AppError('Not allowed to see delivery challans', 403);
+  const challan = deliveryChallanService.get(req.params.id, { ...actor, permissions: ['pos.sales.view'] });
+  if (!has('pos.sales.view') && challan.createdBy !== actor.user.id) throw new AppError('Delivery challan not found', 404);
+  sendSuccess(res, challan);
+}));
+posSyncRouter.post('/challans', asyncHandler(async (req, res) => {
+  const { actor } = challanActor(req);
+  const { userId, ...data } = req.body || {};
+  sendSuccess(res, deliveryChallanService.create({ ...data, warehouseId: req.device.warehouseId }, actor, req), 201);
+}));
+posSyncRouter.post('/challans/:id/close', asyncHandler(async (req, res) => {
+  const { actor } = challanActor(req);
+  sendSuccess(res, deliveryChallanService.close(req.params.id, req.body || {}, actor, req));
 }));
 
 posSyncRouter.get('/staff', asyncHandler(async (req, res) => {

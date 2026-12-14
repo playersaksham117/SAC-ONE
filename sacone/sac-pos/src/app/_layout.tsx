@@ -26,6 +26,7 @@ export default function RootLayout() {
           <Stack.Screen name="checkout" />
           <Stack.Screen name="labels" />
           <Stack.Screen name="warranty" />
+          <Stack.Screen name="challans" />
           <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal' }} />
           <Stack.Screen name="customer-picker" options={{ presentation: 'modal' }} />
         </Stack>

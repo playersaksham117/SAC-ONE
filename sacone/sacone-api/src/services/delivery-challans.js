@@ -52,6 +52,7 @@ function mapChallan(row, items = []) {
     notes: row.notes,
     totalValue: Number(row.total_value || 0),
     totalQuantity: Number(row.total_quantity ?? items.reduce((s, i) => s + i.quantity, 0)),
+    createdBy: row.created_by,
     createdByName: row.created_by_name || null,
     createdAt: row.created_at,
     items,
@@ -99,6 +100,8 @@ export class DeliveryChallanService {
     const params = [];
     if (filters.status) { where.push('c.status = ?'); params.push(filters.status); }
     if (filters.purpose) { where.push('c.purpose = ?'); params.push(filters.purpose); }
+    // SAC-POS staff who may bill but not view all sales: only the challans they made
+    if (filters.createdBy) { where.push('c.created_by = ?'); params.push(filters.createdBy); }
     if (filters.dateFrom) { where.push('c.challan_date >= ?'); params.push(filters.dateFrom); }
     if (filters.dateTo) { where.push('c.challan_date <= ?'); params.push(filters.dateTo); }
     if (filters.search) {

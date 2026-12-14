@@ -13,7 +13,7 @@ import { ReconnectBanner } from '../../ui/ConnectForm';
 import { useDevice } from '../../store/device';
 import { useLedger } from '../../store/ledger';
 import { usePrefs } from '../../store/prefs';
-import { useCurrentUser, useSession } from '../../store/session';
+import { useCan, useCurrentUser, useSession } from '../../store/session';
 import { syncNow, useSyncStatus } from '../../sync/engine';
 import { confirm } from '../../ui/dialogs';
 import { DocSyncBadge } from '../../ui/SyncBadge';
@@ -70,6 +70,7 @@ function FirmCard() {
 }
 
 export default function More() {
+  const canChallans = useCan('viewSales');
   const user = useCurrentUser();
   const info = useDevice((s) => s.info);
   const baseUrl = useDevice((s) => s.baseUrl);
@@ -153,6 +154,7 @@ export default function More() {
           <Button title="Barcode labels" icon="pricetags-outline" variant="secondary" onPress={() => router.push('/labels')} style={{ flex: 1 }} testID="open-labels" />
           <Button title="Warranty check" icon="shield-checkmark-outline" variant="secondary" onPress={() => router.push('/warranty')} style={{ flex: 1 }} testID="open-warranty" />
         </Row>
+        {canChallans ? <Button title="Delivery challans" icon="cube-outline" variant="secondary" onPress={() => router.push('/challans')} style={{ marginTop: space.sm }} testID="open-challans" /> : null}
 
         <SectionTitle>Today on this phone</SectionTitle>
         <Row gap={space.sm}>

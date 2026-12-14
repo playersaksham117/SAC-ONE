@@ -3,7 +3,7 @@ import { formatPoDate, poLabel } from '../domain/po';
 import { bankerLines, hasUpi, qrSvg, upiPayUrl, type PayBank } from '../domain/upi';
 import { uploadedQr } from '../store/upiQr';
 import { Platform } from 'react-native';
-import type { CompanyInfo } from '../api/sacone';
+import type { CompanyInfo, DeliveryChallan } from '../api/sacone';
 import { formatNotes } from '../domain/cash';
 import { formatMoney, formatQty } from '../domain/money';
 import { invoiceShareMessage, shareFileName } from '../domain/share';
@@ -610,5 +610,71 @@ export function shareInvoice(html: string, size: PdfSize, sale: Sale, deviceCode
   return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(number, label), {
     title: `Share ${label.toLowerCase()} ${number}`,
     message: invoiceShareMessage(number, sale.totals.grandTotal, label),
+  });
+}
+
+/* ───────────── delivery challan ───────────── */
+
+/**
+ * Delivery challan: goods sent without a sale (on approval, job work, sample). No GST, no
+ * amount due: the value is for transport / insurance only. Sheet (A5 / A4) or receipt roll.
+ */
+export function challanHtml(ch: DeliveryChallan, company: CompanyInfo | null | undefined, size: PaperSize): string {
+  const sheet = isSheet(size);
+  const narrow = size === '58mm';
+  const date = new Date(`${ch.challanDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const party = [ch.partyName, ch.partyAddress, ch.partyPhone && `Ph ${ch.partyPhone}`, ch.partyGstin && `GSTIN ${ch.partyGstin}`].filter(Boolean) as string[];
+  const head = `
+  <h1>${esc(company?.businessName || 'SACONE')}</h1>
+  ${company?.address ? `<div class="c muted">${esc(company.address)}${company.city ? `, ${esc(company.city)}` : ''}${company.state ? `, ${esc(company.state)}` : ''}</div>` : ''}
+  ${company?.gstNumber ? `<div class="c muted">GSTIN ${esc(company.gstNumber)}</div>` : ''}
+  ${company?.phone ? `<div class="c muted">Ph ${esc(company.phone)}</div>` : ''}
+  <div class="title">DELIVERY CHALLAN</div>
+  <div class="c muted">${esc(ch.purposeLabel)} · not a sale</div>`;
+  const note = `<p class="muted">Goods sent ${esc(ch.purposeLabel.toLowerCase())}, not for sale. Value shown for transport / insurance only; no GST is charged on this challan.${ch.notes ? `<br>${esc(ch.notes)}` : ''}</p>`;
+  if (!sheet) {
+    const rows = ch.items.map((i) => `<tr><td colspan="2" class="name">${esc(i.productName)}${i.sku ? ` <span class="muted">(${esc(i.sku)})</span>` : ''}</td></tr>
+      <tr><td>${formatQty(i.quantity)} ${esc(i.unit || '')} × ${formatMoney(i.rate)}</td><td class="r">${formatMoney(i.value)}</td></tr>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><style>
+  body{font-family:-apple-system,Roboto,Arial,sans-serif;font-size:${narrow ? 10 : 12}px;color:#000;margin:0 auto;width:${size};padding:${narrow ? '2mm' : '3mm'}}
+  h1{font-size:${narrow ? 13 : 16}px;margin:0 0 2px;text-align:center} .c{text-align:center} .muted{color:#444;font-size:${narrow ? 9 : 11}px}
+  .title{text-align:center;font-weight:800;margin-top:6px;border-top:1px dashed #000;padding-top:6px}
+  table{width:100%;border-collapse:collapse} td{padding:1px 0;vertical-align:top} .r{text-align:right;white-space:nowrap}
+  .name{padding-top:5px;font-weight:600;word-break:break-word} hr{border:0;border-top:1px dashed #000;margin:6px 0}
+  .total td{font-weight:700;padding-top:3px}
+</style></head><body>${head}<hr>
+  <table><tr><td>Challan</td><td class="r">${esc(ch.challanNumber)}</td></tr><tr><td>Date</td><td class="r">${date}</td></tr>
+  ${ch.vehicleNumber ? `<tr><td>Vehicle</td><td class="r">${esc(ch.vehicleNumber)}</td></tr>` : ''}
+  <tr><td>To</td><td class="r" style="white-space:normal">${party.map(esc).join('<br>')}</td></tr></table><hr>
+  <table>${rows}</table><hr>
+  <table class="total"><tr><td>Qty ${formatQty(ch.totalQuantity)}</td><td class="r">Value ${formatMoney(ch.totalValue)}</td></tr></table>
+  ${note}<br><table><tr><td>Received by</td><td class="r">For ${esc(company?.businessName || '')}</td></tr></table><br><br></body></html>`;
+  }
+  const rows = ch.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.productName)}${i.sku ? `<div class="muted">${esc(i.sku)}</div>` : ''}${i.description ? `<div class="muted">${esc(i.description)}</div>` : ''}</td>
+    <td>${esc(i.hsnCode || '')}</td><td class="r">${formatQty(i.quantity)} ${esc(i.unit || '')}</td><td class="r">${formatMoney(i.rate)}</td><td class="r">${formatMoney(i.value)}</td></tr>`).join('');
+  const small = size === 'A5';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  @page{size:${size};margin:${small ? 8 : 12}mm}
+  body{font-family:-apple-system,Roboto,Arial,sans-serif;font-size:${small ? 10 : 12}px;color:#000;margin:0}
+  h1{font-size:${small ? 16 : 20}px;margin:0 0 2px;text-align:center} .c{text-align:center} .muted{color:#444;font-size:${small ? 9 : 11}px}
+  .title{text-align:center;font-weight:800;font-size:${small ? 13 : 15}px;margin-top:8px;letter-spacing:1px}
+  .box{display:flex;gap:10px;border:1px solid #000;margin-top:8px} .box>div{flex:1;padding:6px} .box>div+div{border-left:1px solid #000}
+  table.items{width:100%;border-collapse:collapse;margin-top:8px} .items th,.items td{border:1px solid #000;padding:4px;vertical-align:top;text-align:left} .items th{background:#eee}
+  .r{text-align:right!important;white-space:nowrap} .sign{display:flex;justify-content:space-between;margin-top:40px}
+</style></head><body>${head}
+  <div class="box"><div><b>To</b><br>${party.map(esc).join('<br>')}</div>
+  <div>Challan no. <b>${esc(ch.challanNumber)}</b><br>Date ${date}<br>Purpose ${esc(ch.purposeLabel)}${ch.vehicleNumber ? `<br>Vehicle ${esc(ch.vehicleNumber)}` : ''}</div></div>
+  <table class="items"><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Value</th></tr>${rows}
+  <tr><th colspan="3">Total</th><th class="r">${formatQty(ch.totalQuantity)}</th><th></th><th class="r">${formatMoney(ch.totalValue)}</th></tr></table>
+  ${note}
+  <div class="sign"><div>Received by (sign &amp; date)</div><div>For ${esc(company?.businessName || '')}<br><br><br>Authorised signatory</div></div>
+</body></html>`;
+}
+
+/** Share a delivery challan PDF through the OS share sheet. */
+export function shareChallan(html: string, size: PdfSize, ch: DeliveryChallan) {
+  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(ch.challanNumber, 'Challan'), {
+    title: `Share delivery challan ${ch.challanNumber}`,
+    message: `Delivery challan ${ch.challanNumber} | ${ch.purposeLabel} | Value ${formatMoney(ch.totalValue)}`,
   });
 }

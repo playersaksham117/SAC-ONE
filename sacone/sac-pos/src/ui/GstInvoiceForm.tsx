@@ -293,6 +293,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
           <Row gap={space.sm}>
             {!quoting ? <Button title="Hold" variant="secondary" icon="pause" onPress={hold} disabled={!lines.length} style={{ flex: 1 }} testID="inv-hold" /> : null}
             <Button title="Clear" variant="secondary" icon="trash-outline" onPress={clear} disabled={!lines.length} style={{ flex: 1 }} testID="inv-clear" />
+            {!quoting ? <Button title="Challan" variant="secondary" icon="cube-outline" onPress={() => router.push('/challan/new')} disabled={!lines.length} style={{ flex: 1 }} testID="inv-challan" /> : null}
           </Row>
     </>
   );

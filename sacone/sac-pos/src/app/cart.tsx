@@ -263,6 +263,12 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
+  const canSell = useCan('sell');
+  const challan = () => {
+    if (useCart.getState().exchange) { notify('Delivery challan', 'Finish the exchange first: a challan is not a sale.'); return; }
+    router.push('/challan/new');
+  };
+
   const clear = async () => {
     const ex = useCart.getState().exchange;
     const message = ex
@@ -315,10 +321,13 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
               <Button title={`Save quotation ${formatMoney(totals.grandTotal)}`} icon="document-text-outline" onPress={save} testID="save-quotation" />
             </>
           ) : (
+            <>
             <Row>
               <Button title="Hold" variant="secondary" icon="pause" onPress={hold} style={{ flex: 1 }} />
               <Button title={`Checkout ${formatMoney(totals.grandTotal)}`} icon="card-outline" onPress={() => router.push('/checkout')} style={{ flex: 2 }} testID="go-checkout" />
             </Row>
+            {canSell ? <Button title="Delivery challan (no sale)" icon="cube-outline" variant="ghost" size="sm" onPress={challan} style={{ marginTop: space.xs }} testID="go-challan" /> : null}
+            </>
           )}
         </View>
   );

@@ -20,6 +20,45 @@ export interface CompanyInfo {
   phone?: string | null;
 }
 
+/** Delivery challan (goods out without a sale: on approval, job work, sample); made in the ERP or here. */
+export type ChallanPurpose = 'approval' | 'job_work' | 'sample' | 'other';
+export type ChallanStatus = 'open' | 'returned' | 'invoiced' | 'kept' | 'cancelled';
+export interface DeliveryChallan {
+  id: string;
+  challanNumber: string;
+  challanDate: string;
+  purpose: ChallanPurpose;
+  purposeLabel: string;
+  customerId: string | null;
+  partyName: string;
+  partyAddress: string | null;
+  partyGstin: string | null;
+  partyPhone: string | null;
+  warehouseName: string | null;
+  status: ChallanStatus;
+  closedAt: string | null;
+  closeNote: string | null;
+  invoiceNumber: string | null;
+  vehicleNumber: string | null;
+  notes: string | null;
+  totalValue: number;
+  totalQuantity: number;
+  createdByName: string | null;
+  createdAt: string;
+  items: { productId: string; productName: string; sku: string | null; hsnCode: string | null; quantity: number; unit: string | null; rate: number; value: number; description: string | null }[];
+}
+export interface NewChallan {
+  userId: string;
+  purpose: ChallanPurpose;
+  customerId?: string | null;
+  partyName?: string;
+  partyPhone?: string;
+  partyAddress?: string;
+  vehicleNumber?: string;
+  notes?: string;
+  items: { productId: string; quantity: number; rate: number; description?: string | null }[];
+}
+
 export interface PingResult {
   message: string;
   serverTime: string;
@@ -245,6 +284,17 @@ export const sync = {
     request<{ sales: (ServerSale & { source: 'erp' | 'terminal' | 'this_terminal'; phoneRef?: string | null; createdBy: string | null })[] | null; quotations: ServerQuotation[] | null }>(
       c.baseUrl, '/api/v1/sync/documents', { query: { userId, days: 30 }, headers: deviceHeaders(c), timeoutMs: 60000 },
     ),
+
+  /** Delivery challans (online only: the ERP numbers them and takes the stock out at once). */
+  challans: (c: DeviceConfig, userId: string, q: { status?: string; search?: string } = {}) =>
+    request<{ items: DeliveryChallan[]; total: number }>(c.baseUrl, '/api/v1/sync/challans', { query: { userId, ...q }, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  challan: (c: DeviceConfig, userId: string, id: string) =>
+    request<DeliveryChallan>(c.baseUrl, `/api/v1/sync/challans/${encodeURIComponent(id)}`, { query: { userId }, headers: deviceHeaders(c) }),
+  createChallan: (c: DeviceConfig, body: NewChallan) =>
+    request<DeliveryChallan>(c.baseUrl, '/api/v1/sync/challans', { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  /** Close: returned (stock back), invoiced (billed on SAC-POS; give the bill number), kept, or cancelled. */
+  closeChallan: (c: DeviceConfig, id: string, body: { userId: string; as: 'returned' | 'invoiced' | 'kept' | 'cancelled'; invoiceNumber?: string; note?: string }) =>
+    request<DeliveryChallan>(c.baseUrl, `/api/v1/sync/challans/${encodeURIComponent(id)}/close`, { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 30000 }),
 
   /** The newest SAC-POS app on the shop server (null when it has none yet). */
   appLatest: (c: DeviceConfig) =>
