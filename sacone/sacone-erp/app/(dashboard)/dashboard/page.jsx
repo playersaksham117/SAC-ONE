@@ -78,11 +78,12 @@ export default function HomePage() {
   }, []);
 
   const visibleIds = new Set(visible.map((m) => m.id));
-  const recent = recentIds.filter((id) => visibleIds.has(id));
+  // a page that is now a tab of a merged module counts as that module
+  const recent = [...new Set(recentIds.map((id) => ERP_MODULES.find((m) => m.id === id)?.groupOf || id))].filter((id) => visibleIds.has(id));
   const quickIds = (recent.length >= 3 ? recent : [...recent, ...QUICK_ACCESS_DEFAULTS.filter((id) => !recent.includes(id))])
     .filter((id) => visibleIds.has(id))
     .slice(0, 6);
-  const quick = quickIds.map((id) => ERP_MODULES.find((m) => m.id === id)).filter(Boolean);
+  const quick = quickIds.map((id) => visible.find((m) => m.id === id)).filter(Boolean);
 
   const searching = query.trim().length > 0;
   const results = searching ? searchModules(visible, query) : [];

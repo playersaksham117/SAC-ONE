@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '../lib/auth-context';
-import { getSidebarNavigation, findModuleByPath } from '../lib/navigation';
+import { ERP_MODULES, getSidebarNavigation, findModuleByPath, groupTabs } from '../lib/navigation';
 import { LiveIndicator } from '../lib/live';
 import { recordModuleVisit } from '../lib/recent-modules';
 import ChangePasswordDialog from './ChangePasswordDialog';
@@ -77,7 +77,7 @@ function Sidebar({ sections, pathname, isHome, session, logout, onNavigate }) {
                   key={item.href}
                   item={item}
                   onNavigate={onNavigate}
-                  active={pathname === item.href || pathname.startsWith(`${item.href}/`)}
+                  active={item.match.some((h) => pathname === h || pathname.startsWith(`${h}/`))}
                 />
               ))}
             </div>
@@ -115,7 +115,10 @@ export default function AppShell({ children }) {
   const sidebarSections = getSidebarNavigation(checkPermission);
   const currentModule = findModuleByPath(pathname);
   const isHome = pathname === '/dashboard';
-  const title = isHome ? 'Home' : currentModule?.label || 'SACONE ERP';
+  // merged modules (Customers, Suppliers & CRM; Employees & Attendance): tabs over their pages
+  const tabs = currentModule ? groupTabs(checkPermission, currentModule) : [];
+  const mainModule = currentModule?.groupOf ? ERP_MODULES.find((m) => m.id === currentModule.groupOf) : currentModule;
+  const title = isHome ? 'Home' : mainModule?.label || 'SACONE ERP';
 
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
   useEffect(() => { if (currentModule) recordModuleVisit(currentModule.id); }, [currentModule?.id]); // feeds Home "Recently opened"
@@ -194,7 +197,21 @@ export default function AppShell({ children }) {
             <Link href="/select-firm" className="font-semibold underline">Switch year</Link>
           </div>
         )}
-        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+          {tabs.length > 1 && (
+            <nav className="mb-5 flex flex-wrap gap-1 rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200" aria-label="Module pages">
+              {tabs.map((t) => {
+                const on = pathname === t.href || pathname.startsWith(`${t.href}/`);
+                return (
+                  <Link key={t.id} href={t.href} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    <span>{t.icon}</span>{t.tabLabel || t.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

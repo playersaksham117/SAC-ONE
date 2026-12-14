@@ -88,9 +88,12 @@ export const ERP_MODULES = [
   {
     id: 'crm',
     section: 'business',
-    label: 'Customers & Suppliers',
-    description: 'Customer/supplier master, receipts, payments, statements',
+    label: 'Customers, Suppliers & CRM',
+    tabLabel: 'Customers & Suppliers',
+    description: 'Customer/supplier master, receipts, payments, statements · CRM leads and follow-ups',
     href: '/business/crm',
+    // one module with tabs: Leads & Follow-ups is a tab here (its own page and permission stay)
+    tabs: ['leads'],
     permission: 'parties.customers.view',
     permissions: ['parties.customers.view', 'parties.suppliers.view'],
     icon: '🤝',
@@ -100,6 +103,8 @@ export const ERP_MODULES = [
     id: 'leads',
     section: 'business',
     label: 'CRM · Leads & Follow-ups',
+    tabLabel: 'CRM · Leads & Follow-ups',
+    groupOf: 'crm',
     description: "Enquiries, today's calls and visits, pipeline",
     href: '/business/leads',
     permission: 'crm.leads.view',
@@ -110,6 +115,8 @@ export const ERP_MODULES = [
     id: 'attendance',
     section: 'business',
     label: 'Attendance',
+    tabLabel: 'Attendance',
+    groupOf: 'employees',
     description: 'Check in / out, daily register and monthly summary',
     href: '/business/attendance',
     permission: 'attendance.self.view',
@@ -121,6 +128,8 @@ export const ERP_MODULES = [
     id: 'my-work',
     section: 'business',
     label: 'My Work',
+    tabLabel: 'My Work',
+    groupOf: 'employees',
     description: 'My attendance, leave, advances and payslips',
     href: '/business/my-work',
     permission: 'hr.self.view',
@@ -130,9 +139,12 @@ export const ERP_MODULES = [
   {
     id: 'employees',
     section: 'business',
-    label: 'Employees & Payroll',
-    description: 'Employee profiles, leave approvals, salary advances and monthly payroll',
+    label: 'Employees & Attendance',
+    tabLabel: 'Employees & Payroll',
+    description: 'Employee profiles, leave approvals, salary advances, payroll · attendance · my work',
     href: '/business/employees',
+    // one module with tabs: Attendance and My Work are tabs here (their own pages and permissions stay)
+    tabs: ['attendance', 'my-work'],
     permission: 'hr.employees.view',
     permissions: ['hr.employees.view', 'hr.leave.view', 'hr.advances.view', 'hr.payroll.view'],
     icon: '🪪',
@@ -287,6 +299,7 @@ export const OWNER_PERMISSIONS = ['reports.ceo_dashboard.view', 'finance.ledger.
 /** Home page always accessible after login */
 export const HOME_PERMISSION = 'core.dashboard.view';
 
+/** May this user open this module's own page? (Route guard: a tab page keeps its own permission.) */
 export function canViewModule(checkPermission, module) {
   if (Array.isArray(module.permissions) && module.permissions.length) {
     return module.permissions.some((key) => checkPermission(key));
@@ -294,15 +307,40 @@ export function canViewModule(checkPermission, module) {
   return checkPermission(module.permission);
 }
 
+/**
+ * Merged modules: a module with `tabs` shows its own page plus the tab modules' pages (each
+ * keeps its route and permission). Returns the pages of `module`'s group this user may open,
+ * the main page first; [] when the module is in no group.
+ */
+export function groupTabs(checkPermission, module) {
+  const parent = module?.groupOf ? ERP_MODULES.find((m) => m.id === module.groupOf) : module;
+  if (!parent?.tabs?.length) return [];
+  const members = [parent, ...parent.tabs.map((id) => ERP_MODULES.find((m) => m.id === id)).filter(Boolean)];
+  return members.filter((m) => canViewModule(checkPermission, m));
+}
+
+/** The menu entry of a module: a merged module opens on the first tab this user may open. */
+function menuEntry(checkPermission, m) {
+  const tabs = groupTabs(checkPermission, m);
+  if (!tabs.length) return m;
+  return { ...m, href: tabs[0].href, match: tabs.map((t) => t.href) };
+}
+
+/** Shown in menus: top-level modules (not tabs of another) the user may open, or one of whose tabs. */
+function inMenu(checkPermission, m) {
+  if (m.groupOf) return false;
+  return canViewModule(checkPermission, m) || groupTabs(checkPermission, m).length > 0;
+}
+
 export function getVisibleModules(checkPermission) {
-  return ERP_MODULES.filter((m) => canViewModule(checkPermission, m));
+  return ERP_MODULES.filter((m) => inMenu(checkPermission, m)).map((m) => menuEntry(checkPermission, m));
 }
 
 export function getVisibleSections(checkPermission) {
   return NAV_SECTIONS.map((section) => {
     const modules = ERP_MODULES.filter(
-      (m) => m.section === section.id && canViewModule(checkPermission, m)
-    );
+      (m) => m.section === section.id && inMenu(checkPermission, m)
+    ).map((m) => menuEntry(checkPermission, m));
     return { ...section, modules };
   }).filter((section) => section.modules.length > 0);
 }
@@ -314,6 +352,7 @@ export function getSidebarNavigation(checkPermission) {
     label: section.label,
     items: section.modules.map((m) => ({
       href: m.href,
+      match: m.match || [m.href],
       label: m.label,
       icon: m.icon,
       permission: m.permission,
