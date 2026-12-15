@@ -1,7 +1,7 @@
-import { withFinancialYear } from '../database/context.js';
+import { currentFirmId, withFinancialYear } from '../database/context.js';
 import { AppError } from '../core/http.js';
 import { openingBalanceFor, openingBalancesOf } from './opening-balances.js';
-import { getDatabase } from '../database/connection.js';
+import { getCoreDatabase, getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService } from './index.js';
 import {
@@ -44,6 +44,47 @@ function daysBetween(fromDate, toDate = new Date().toISOString().slice(0, 10)) {
 
 function emptyAgeing() {
   return Object.fromEntries(AGEING_BUCKETS.map((k) => [k, { amount: 0, count: 0, items: [] }]));
+}
+
+/** The firm whose books these are (its name signs payment reminders). */
+function firmName() {
+  try {
+    const core = getCoreDatabase();
+    const id = currentFirmId();
+    const row = (id && core.prepare('SELECT name FROM firms WHERE id = ?').get(id))
+      || core.prepare('SELECT name FROM firms WHERE is_primary = 1 LIMIT 1').get();
+    return row?.name || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Ageing as of today for a statement: what is still open on each bill (and the opening balance),
+ * by days past its due date (no due date: the bill date). The whole balance, whatever dates the
+ * statement shows.
+ */
+function statementAgeing(outstanding, kind) {
+  const items = outstanding.items.map((i) => ({
+    id: i.id,
+    number: kind === 'customer' ? i.invoiceNumber : i.billNumber,
+    date: kind === 'customer' ? i.invoiceDate : i.billDate,
+    dueDate: i.dueDate || null,
+    amount: kind === 'customer' ? i.invoiceAmount : i.billAmount,
+    paid: i.paidAmount,
+    due: i.dueAmount,
+    daysOverdue: i.daysOverdue,
+    bucket: i.ageingBucket,
+  }));
+  return {
+    asOf: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10),
+    buckets: AGEING_BUCKETS.map((key) => ({ key, amount: outstanding.buckets[key].amount, count: outstanding.buckets[key].count })),
+    total: outstanding.total,
+    overdueTotal: outstanding.overdueTotal,
+    oldestDaysOverdue: items.reduce((m, i) => Math.max(m, i.daysOverdue), 0),
+    items,
+    firmName: firmName(),
+  };
 }
 
 export class PartyStatementService {
@@ -250,6 +291,7 @@ export class PartyStatementService {
         name: customer.name,
         gstNumber: customer.gstNumber,
         phone: customer.phone,
+        email: customer.email || null,
         outstandingBalance: customer.outstandingBalance,
       },
       filters: { dateFrom, dateTo, firmId, transactionType: typeFilter },
@@ -265,6 +307,7 @@ export class PartyStatementService {
       lines: withBalance,
       closingBalance,
       matchesLedger,
+      ageing: statementAgeing(this.customerOutstanding({ customerId: customer.id }, actor), 'customer'),
     };
   }
 
@@ -433,6 +476,7 @@ export class PartyStatementService {
         name: supplier.name,
         gstNumber: supplier.gstNumber,
         phone: supplier.phone,
+        email: supplier.email || null,
         outstandingPayable: supplier.outstandingPayable,
       },
       filters: { dateFrom, dateTo, transactionType: typeFilter },
@@ -448,6 +492,7 @@ export class PartyStatementService {
       lines: withBalance,
       closingBalance,
       matchesLedger,
+      ageing: statementAgeing(this.supplierOutstanding({ supplierId: supplier.id }, actor), 'supplier'),
     };
   }
 
@@ -607,7 +652,16 @@ export class PartyStatementService {
       l.credit || 0,
       l.balance || 0,
     ].map(escape).join(','));
-    return [headers.join(','), ...rows].join('\n');
+    const out = [headers.join(','), ...rows];
+    const ageing = statement.ageing;
+    if (ageing) {
+      out.push('', `Ageing as of ${ageing.asOf}`, ['Bucket', 'Bills', 'Amount'].join(','));
+      for (const b of ageing.buckets) out.push([b.key === 'current' ? 'Not due' : `${b.key} days`, b.count, b.amount].map(escape).join(','));
+      out.push(['Total', ageing.items.length, ageing.total].map(escape).join(','), ['Overdue', '', ageing.overdueTotal].map(escape).join(','));
+      out.push('', ['Bill', 'Date', 'Due date', 'Amount', 'Paid', 'Due', 'Days overdue'].join(','));
+      for (const i of ageing.items) out.push([i.number, i.date, i.dueDate || '', i.amount, i.paid, i.due, i.daysOverdue].map(escape).join(','));
+    }
+    return out.join('\n');
   }
 }
 

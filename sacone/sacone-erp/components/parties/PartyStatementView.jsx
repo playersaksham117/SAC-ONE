@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest, getApiBase } from '../../lib/api';
 import { useLiveRefresh } from '../../lib/live';
+import { PaymentReminder, StatementAgeingTable } from './StatementAgeing';
 
 function money(n) {
   return `₹${Number(n || 0).toFixed(2)}`;
@@ -95,6 +96,9 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
               <div>{partyType === 'customer' ? 'Receivable' : 'Payable'}<br /><strong>{money(summary.closingBalance)}</strong></div>
             </div>
           </div>
+
+          <StatementAgeingTable ageing={statement.ageing} partyType={partyType} />
+          <PaymentReminder partyType={partyType} party={statement.customer || statement.supplier} ageing={statement.ageing} />
 
           <div className="overflow-auto rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">
