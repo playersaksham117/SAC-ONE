@@ -5,7 +5,9 @@ import { authService } from './index.js';
 
 /**
  * Profit / loss per sale: what each invoice earned over what its items cost to buy. Both sides are
- * before GST (GST is collected for the government, not profit) and nothing else is deducted.
+ * before GST (GST is collected for the government, not profit) and nothing else is deducted, except
+ * a quick bill, whose sale side is its full value with GST (bought at 90, sold at 100 + 18 GST = 118:
+ * profit 28).
  *
  * Sale side: the line's taxable value (after line and bill discounts) for the quantity the customer
  * kept (sold − returned). Cost side, per unit, chosen by `basis`:
@@ -42,7 +44,8 @@ function saleLines({ dateFrom, dateTo, search }) {
   return getDatabase().prepare(`
     SELECT si.id, si.sale_id, s.invoice_number, s.created_at, c.name AS customer_name, c.is_walk_in,
            u.full_name AS staff_name, si.product_id, si.product_name, si.sku, si.quantity, si.quantity_returned,
-           si.taxable_amount, si.cost_amount, p.purchase_price AS master_price, COALESCE(p.item_type, 'goods') AS item_type
+           si.taxable_amount + CASE WHEN COALESCE(s.document_type, '') = 'quick_bill' THEN COALESCE(si.gst_amount, 0) ELSE 0 END AS taxable_amount,
+           si.cost_amount, p.purchase_price AS master_price, COALESCE(p.item_type, 'goods') AS item_type
     FROM pos_sale_items si
     JOIN pos_sales s ON s.id = si.sale_id
     LEFT JOIN products p ON p.id = si.product_id

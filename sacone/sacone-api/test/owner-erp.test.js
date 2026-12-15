@@ -360,3 +360,37 @@ test('cash start: from a chosen day with the owner\'s opening (ERP openings and 
   ownerInsights.saveCashStart({ date: null });
   assert.equal(ownerInsights.cashStart(), null);
 });
+
+test('a quick bill counts at its full value with GST: bought at 90, sold at 100 + 18 GST = 118 → sale 118, profit 28', () => {
+  const db = makeErp();
+  db.exec(`
+    ALTER TABLE pos_sales ADD COLUMN document_type TEXT;
+    ALTER TABLE pos_sales ADD COLUMN invoice_number TEXT;
+    ALTER TABLE pos_sale_items ADD COLUMN gst_amount REAL;
+    ALTER TABLE pos_sales_return_items ADD COLUMN gst_amount REAL;
+    DELETE FROM pos_sales; DELETE FROM pos_sale_items; DELETE FROM pos_sales_returns; DELETE FROM pos_sales_return_items;
+    INSERT INTO products VALUES ('q', 90, 'goods');
+    INSERT INTO pos_sales (id, status, taxable_amount, gst_amount, grand_total, amount_credit, created_at, document_type, invoice_number) VALUES
+      ('qb', 'completed', 200, 36, 236, 0, '2026-07-01T05:00:00.000Z', 'quick_bill', 'QB1'),
+      ('ti', 'completed', 100, 18, 118, 0, '2026-07-02T05:00:00.000Z', 'tax_invoice', 'TI1');
+    INSERT INTO pos_sale_items (id, sale_id, product_id, quantity, taxable_amount, gst_amount, cost_amount) VALUES
+      ('qbl', 'qb', 'q', 2, 200, 36, NULL), ('til', 'ti', 'q', 1, 100, 18, NULL);
+    -- one of the two quick-bill pieces comes back
+    INSERT INTO pos_sales_returns VALUES ('qr', 'qb', 'completed', 100, 18, 118, 'cash', 118, '2026-07-03T05:00:00.000Z');
+    INSERT INTO pos_sales_return_items (id, return_id, sale_item_id, quantity, taxable_amount, gst_amount) VALUES ('qri', 'qr', 'qbl', 1, 100, 18);
+  `);
+  const s = summariseFirm(db);
+  db.close();
+  const bill = Object.fromEntries(s.bills.map((b) => [b.ref, b]));
+  assert.equal(bill.qb.sale, 118);   // 236 sold, 118 back
+  assert.equal(bill.qb.profit, 28);  // 118 − 90 kept
+  assert.equal(bill.ti.sale, 100);   // tax invoice: before GST
+  assert.equal(bill.ti.profit, 10);
+  const day = Object.fromEntries(s.sales.map((d) => [d.day, d]));
+  assert.equal(day['2026-07-01'].taxable, 236);
+  assert.equal(day['2026-07-01'].gst, 36); // the GST is still shown
+  assert.equal(day['2026-07-01'].cogs, 180);
+  assert.equal(day['2026-07-03'].return_taxable, 118);
+  assert.equal(day['2026-07-03'].cogs, -90);
+  assert.equal(day['2026-07-02'].taxable, 100);
+});

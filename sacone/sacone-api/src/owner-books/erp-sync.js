@@ -22,6 +22,10 @@ import { getOwnerBooks, ownerBooksPath } from './db.js';
  * the sale date, else the Product Master purchase price. A line with no cost from any of these
  * (zero or missing) counts as ZERO profit: its cost is taken as equal to its sale value, and that
  * sale value is kept apart (no_cost_value) so the P&L can say how much of the sales had no cost.
+ *
+ * A quick bill counts at its full value, GST included (bought at 90, sold at 100 + 18 GST = 118:
+ * sale 118, profit 28); its returns come back the same way. Tax invoices and cash invoices count
+ * before GST. The GST columns still carry every bill's GST, quick bills included.
  */
 
 const IST = "'+330 minutes'";
@@ -111,8 +115,14 @@ export function summariseFirm(db) {
   const bills = new Map();
 
   if (hasTable(db, 'pos_sales')) {
+    const cols = new Set(db.prepare('PRAGMA table_info(pos_sales)').all().map((c) => c.name));
+    const numberCol = cols.has('invoice_number') ? 's.invoice_number' : 'NULL';
+    const typeCol = cols.has('document_type') ? 's.document_type' : 'NULL';
+    // a quick bill's sale value includes its GST
+    const quick = `(COALESCE(${typeCol}, '') = 'quick_bill')`;
+    const gstOf = (table, alias) => (db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'gst_amount') ? `COALESCE(${alias}.gst_amount, 0)` : '0');
     for (const r of db.prepare(`
-      SELECT ${saleDay} AS d, COUNT(*) AS n, SUM(s.taxable_amount) AS taxable, SUM(s.gst_amount) AS gst,
+      SELECT ${saleDay} AS d, COUNT(*) AS n, SUM(s.taxable_amount + CASE WHEN ${quick} THEN COALESCE(s.gst_amount, 0) ELSE 0 END) AS taxable, SUM(s.gst_amount) AS gst,
              SUM(s.grand_total) AS total, SUM(s.amount_credit) AS credit
       FROM pos_sales s WHERE s.status != 'voided' GROUP BY d`).all()) {
       Object.assign(day(r.d), { invoices: r.n, taxable: r.taxable || 0, gst: r.gst || 0, total: r.total || 0, credit: r.credit || 0 });
@@ -121,15 +131,14 @@ export function summariseFirm(db) {
     // cost of goods: every sold line on its sale day, returned quantity taken back on the return day
     const history = purchaseHistory(db);
     const lines = db.prepare(`
-      SELECT si.id, si.sale_id, si.product_id, si.quantity, si.taxable_amount, si.cost_amount, p.purchase_price AS master_price, ${saleDay} AS day
+      SELECT si.id, si.sale_id, si.product_id, si.quantity,
+             si.taxable_amount + CASE WHEN ${quick} THEN ${gstOf('pos_sale_items', 'si')} ELSE 0 END AS taxable_amount, si.cost_amount, p.purchase_price AS master_price, ${saleDay} AS day
       FROM pos_sale_items si JOIN pos_sales s ON s.id = si.sale_id LEFT JOIN products p ON p.id = si.product_id
       WHERE s.status != 'voided'`).all();
     const unit = new Map();
     // each bill: number, date and profit (sale value less cost; returns taken off the same bill)
-    const cols = new Set(db.prepare('PRAGMA table_info(pos_sales)').all().map((c) => c.name));
-    const numberCol = cols.has('invoice_number') ? 's.invoice_number' : 'NULL';
-    const typeCol = cols.has('document_type') ? 's.document_type' : 'NULL';
-    for (const b of db.prepare(`SELECT s.id, ${numberCol} AS number, ${typeCol} AS doc_type, ${saleDay} AS day, s.taxable_amount AS taxable FROM pos_sales s WHERE s.status != 'voided'`).all()) {
+    for (const b of db.prepare(`SELECT s.id, ${numberCol} AS number, ${typeCol} AS doc_type, ${saleDay} AS day,
+      s.taxable_amount + CASE WHEN ${quick} THEN COALESCE(s.gst_amount, 0) ELSE 0 END AS taxable FROM pos_sales s WHERE s.status != 'voided'`).all()) {
       bills.set(b.id, { ref: b.id, number: b.number || b.id.slice(0, 8), docType: b.doc_type || null, day: b.day, profit: Number(b.taxable) || 0, sale: Number(b.taxable) || 0 });
     }
     for (const l of lines) {
@@ -151,13 +160,14 @@ export function summariseFirm(db) {
     if (hasTable(db, 'pos_sales_returns')) {
       const retDay = `date(r.created_at, ${IST})`;
       for (const r of db.prepare(`
-        SELECT ${retDay} AS d, COUNT(*) AS n, SUM(r.subtotal) AS taxable, SUM(r.gst_amount) AS gst, SUM(r.grand_total) AS total
+        SELECT ${retDay} AS d, COUNT(*) AS n, SUM(r.subtotal + CASE WHEN ${quick} THEN COALESCE(r.gst_amount, 0) ELSE 0 END) AS taxable, SUM(r.gst_amount) AS gst, SUM(r.grand_total) AS total
         FROM pos_sales_returns r JOIN pos_sales s ON s.id = r.sale_id
         WHERE r.status = 'completed' AND s.status != 'voided' GROUP BY d`).all()) {
         Object.assign(day(r.d), { returns: r.n, return_taxable: r.taxable || 0, return_gst: r.gst || 0, return_total: r.total || 0 });
       }
       for (const ri of db.prepare(`
-        SELECT ${retDay} AS d, ri.sale_item_id, ri.quantity, ri.taxable_amount
+        SELECT ${retDay} AS d, ri.sale_item_id, ri.quantity,
+               ri.taxable_amount + CASE WHEN ${quick} THEN ${gstOf('pos_sales_return_items', 'ri')} ELSE 0 END AS taxable_amount
         FROM pos_sales_return_items ri JOIN pos_sales_returns r ON r.id = ri.return_id JOIN pos_sales s ON s.id = r.sale_id
         WHERE r.status = 'completed' AND s.status != 'voided'`).all()) {
         const u = unit.get(ri.sale_item_id);
@@ -343,7 +353,7 @@ function lossCategory(ob, now) {
  */
 /**
  * What each bill's income entry is: its profit (the default), or a set % of its sale value before
- * GST (less returns on that bill) for the bill types listed in `docTypes` (e.g. only tax invoices;
+ * GST (a quick bill: with GST; less returns on that bill) for the bill types listed in `docTypes` (e.g. only tax invoices;
  * empty = every bill). Bills of other types keep their profit. Stored in ob_settings as bill_income.
  */
 export function billIncomeRule(ob = getOwnerBooks()) {

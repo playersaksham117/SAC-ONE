@@ -29,7 +29,7 @@ const INVOICE_COLUMNS = [
   { label: 'Date', value: (i) => day(i.date) },
   { label: 'Invoice', value: (i) => i.invoiceNumber },
   { label: 'Customer', value: (i) => i.customerName },
-  { label: 'Sale value (ex-GST)', value: (i) => i.revenue },
+  { label: 'Sale value (ex-GST; quick bill with GST)', value: (i) => i.revenue },
   { label: 'Purchase cost (ex-GST)', value: (i) => i.cost },
   { label: 'Profit before commission', value: (i) => i.profit },
   { label: 'Commission', value: (i) => i.commission },
@@ -44,7 +44,7 @@ const LINE_COLUMNS = [
   { label: 'Item', value: (l) => l.productName },
   { label: 'SKU', value: (l) => l.sku },
   { label: 'Qty kept', value: (l) => l.quantity },
-  { label: 'Sold at (ex-GST)', value: (l) => l.soldAt },
+  { label: 'Sold at (ex-GST; quick bill with GST)', value: (l) => l.soldAt },
   { label: 'Cost per unit', value: (l) => l.unitCost },
   { label: 'Cost from', value: (l) => l.costNote || l.costSource },
   { label: 'Sale value', value: (l) => l.revenue },
@@ -148,7 +148,7 @@ export default function SaleProfit() {
     <div className="space-y-4">
       <PageHeader
         title="Profit / Loss per Sale"
-        description="Each invoice’s sale value against what its items cost to buy, less the sales agent’s commission. Both before GST, after discounts; returned quantity is left out; no other expenses are deducted."
+        description="Each invoice’s sale value against what its items cost to buy, less the sales agent’s commission. Both before GST, after discounts; returned quantity is left out; no other expenses are deducted. A quick bill counts at its full value with GST."
         actions={(
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" onClick={() => exportCsv(tab === 'products' ? 'products' : 'invoices')} disabled={!data}>⬇ Export CSV</button>
