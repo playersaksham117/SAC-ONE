@@ -13,6 +13,7 @@ import { numberOldDebitNotes } from './notes.js';
 import { stateCodeOf } from '../core/gst-state.js';
 import { addDays } from './aging.js';
 import { assertSupplierInvoiceFree, refKey } from '../core/duplicate-refs.js';
+import { supplierPaymentVoucherService } from './supplier-payment-vouchers.js';
 
 const purchaseRepo = repos.purchases;
 const productRepo = repos.products;
@@ -196,6 +197,18 @@ function allocateDocNumber(documentType) {
   if (!firm) throw new AppError('Company not configured', 400);
   numberingRepo.ensureDefaultSeries(firm.id);
   return numberingRepo.allocateNumber(firm.id, documentType);
+}
+
+/** How a purchase bill is paid at entry; null = on credit (pay later). */
+function billPaymentFrom(p) {
+  if (!p || typeof p !== 'object') return null;
+  const method = String(p.method || 'credit').toLowerCase();
+  if (method === 'credit') return null;
+  if (!['cash', 'bank', 'upi'].includes(method)) throw new AppError('Payment is credit, cash, bank transfer or UPI', 400);
+  const raw = p.amount;
+  const amount = raw === undefined || raw === null || raw === '' ? null : Number(raw);
+  if (amount != null && (!Number.isFinite(amount) || amount < 0)) throw new AppError('Enter the amount paid', 400);
+  return { method, amount, paymentAccountId: p.paymentAccountId || null, reference: p.reference ? String(p.reference).trim().slice(0, 80) : null };
 }
 
 export class PurchaseService {
@@ -509,7 +522,47 @@ export class PurchaseService {
     return bill;
   }
 
+  /**
+   * A purchase bill, optionally paid at once: `payment` { method: credit | cash | bank | upi,
+   * amount (blank = the whole bill), paymentAccountId, reference }. What is paid is a posted
+   * supplier payment voucher set against this bill (cash book, supplier balance and statement all
+   * follow); a part payment leaves the rest on credit. Bill and payment are saved together or not
+   * at all.
+   */
   createBill(data, actor, req) {
+    const pay = billPaymentFrom(data.payment);
+    if (!pay) return this.#createBill(data, actor, req);
+    authService.checkPermission(actor.permissions, 'parties.supplier_payments.create');
+    authService.checkPermission(actor.permissions, 'parties.supplier_payments.approve');
+    if (pay.paymentAccountId && !repos.financeAccounts.findById(pay.paymentAccountId)) throw new AppError('Choose a valid account for the payment', 400);
+    if (!pay.paymentAccountId && !repos.financeAccounts.findForMode(pay.method)) {
+      throw new AppError(`Add an active ${pay.method === 'cash' ? 'cash' : 'bank'} account in Banking & Cash → Accounts first, or save the bill on credit`, 400);
+    }
+    return getDatabase().transaction(() => {
+      const bill = this.#createBill(data, actor, req);
+      const amount = pay.amount == null ? Number(bill.grandTotal) : pay.amount;
+      if (amount > Number(bill.grandTotal) + 0.01) throw new AppError(`The amount paid is more than the bill total ₹${Number(bill.grandTotal).toFixed(2)}`, 400);
+      if (amount > 0.009) {
+        const ref = pay.reference || null;
+        supplierPaymentVoucherService.create({
+          supplierId: bill.supplierId,
+          amount: Math.round(amount * 100) / 100,
+          paymentMode: pay.method,
+          paymentAccountId: pay.paymentAccountId || undefined,
+          paymentDate: String(bill.billDate).slice(0, 10),
+          referenceNumber: ref,
+          utrNumber: pay.method === 'cash' ? null : ref,
+          remarks: `Paid with purchase bill ${bill.billNumber}${bill.supplierInvoiceNumber ? ` (supplier invoice ${bill.supplierInvoiceNumber})` : ''}`,
+          allocate: 'none',
+          allocations: [{ documentType: 'purchase_bill', documentId: bill.id, allocatedAmount: Math.round(amount * 100) / 100 }],
+          post: true,
+        }, actor, req);
+      }
+      return purchaseRepo.findBillById(bill.id);
+    })();
+  }
+
+  #createBill(data, actor, req) {
     authService.checkPermission(actor.permissions, 'purchases.bills.create');
     if (!data.supplierId) throw new AppError('Supplier is required', 400);
     const enriched = enrichLines(data.items || []);

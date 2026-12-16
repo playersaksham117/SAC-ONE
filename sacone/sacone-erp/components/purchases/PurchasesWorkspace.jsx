@@ -263,7 +263,7 @@ export default function PurchasesWorkspace() {
         await apiRequest(`/api/purchases/bills/${editBillId}`, { method: 'PUT', body: JSON.stringify({ ...form, items }) });
         setMessage('Purchase bill updated — stock and supplier balance adjusted.');
       } else {
-        await apiRequest('/api/purchases/bills', {
+        const posted = await apiRequest('/api/purchases/bills', {
           method: 'POST',
           body: JSON.stringify({
             ...billForm,
@@ -272,7 +272,10 @@ export default function PurchasesWorkspace() {
             items,
           }),
         });
-        setMessage('Purchase bill posted — stock updated, payable recorded.');
+        const paidNow = Number(posted?.amountPaid || 0);
+        setMessage(paidNow > 0.009
+          ? `Purchase bill ${posted.billNumber} posted — stock updated; paid ${paidNow.toFixed(2)}${Number(posted.amountPayable || 0) > 0.009 ? `, ${Number(posted.amountPayable).toFixed(2)} on credit` : ' in full'}.`
+          : 'Purchase bill posted — stock updated, payable recorded.');
       }
       setBillModal(false);
       setEditBillId(null);

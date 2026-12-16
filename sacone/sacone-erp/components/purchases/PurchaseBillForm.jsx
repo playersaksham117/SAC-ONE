@@ -106,6 +106,15 @@ export default function PurchaseBillForm({
   const [showResults, setShowResults] = useState(false);
   const [preview, setPreview] = useState(null);
   const [pickingSupplier, setPickingSupplier] = useState(!form.supplierId);
+  // paid at entry (new bills): credit / cash / bank transfer / UPI, in full or in part
+  const [accounts, setAccounts] = useState([]);
+  const payable = kind === 'bill' && !editing;
+  useEffect(() => {
+    if (!payable) return;
+    apiRequest('/api/finance/accounts').then((a) => setAccounts((Array.isArray(a) ? a : a?.items || []).filter((x) => x.isActive !== false))).catch(() => {});
+  }, [payable]);
+  const pay = form.payment || { method: 'credit', amount: '', paymentAccountId: '', reference: '' };
+  const setPay = (patch) => setForm({ ...form, payment: { ...pay, ...patch } });
   const searchRef = useRef(null);
   const formRef = useRef(null);
   const order = kind === 'order';
@@ -447,6 +456,46 @@ export default function PurchaseBillForm({
               <div className="text-3xl font-black tabular-nums text-slate-900" data-testid="pb-total">{money(t?.grandTotal)}</div>
               {t?.grandTotal > 0 && <div className="mt-1 text-xs text-slate-500">{amountInWords(t.grandTotal)}</div>}
             </div>
+            {payable && (() => {
+              const total = Number(t?.grandTotal || 0);
+              const paid = pay.method === 'credit' ? 0 : pay.amount === '' ? total : Math.min(Number(pay.amount) || 0, total);
+              const left = Math.max(0, Math.round((total - paid) * 100) / 100);
+              const accts = accounts.filter((a) => (pay.method === 'cash' ? a.accountType === 'cash' : ['bank', 'upi'].includes(a.accountType)));
+              return (
+                <div className="mt-3 rounded-xl border border-slate-200 p-3" data-testid="pb-payment">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Payment</div>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    {[['credit', 'Credit (pay later)'], ['cash', 'Cash'], ['bank', 'Bank transfer'], ['upi', 'UPI']].map(([m, label]) => (
+                      <button key={m} type="button" onClick={() => setPay({ method: m, paymentAccountId: '' })}
+                        className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${pay.method === m ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{label}</button>
+                    ))}
+                  </div>
+                  {pay.method !== 'credit' && (
+                    <div className="mt-2 space-y-2">
+                      <div>
+                        <label className="label">Amount paid (blank = full bill)</label>
+                        <input type="number" min="0" step="0.01" className="input-field" value={pay.amount} placeholder={total ? total.toFixed(2) : ''}
+                          onChange={(e) => setPay({ amount: e.target.value })} data-testid="pb-paid" />
+                      </div>
+                      {accts.length > 1 && (
+                        <select className="input-field" value={pay.paymentAccountId} onChange={(e) => setPay({ paymentAccountId: e.target.value })}>
+                          <option value="">{pay.method === 'cash' ? 'Cash account' : 'Default bank'}</option>
+                          {accts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                      )}
+                      {pay.method !== 'cash' && (
+                        <input className="input-field" value={pay.reference} onChange={(e) => setPay({ reference: e.target.value })} placeholder={pay.method === 'upi' ? 'UPI ref / UTR' : 'UTR / cheque no.'} />
+                      )}
+                      {Number(pay.amount) > total + 0.01 && <p className="text-xs font-medium text-red-600">More than the bill total.</p>}
+                    </div>
+                  )}
+                  <div className="mt-2 flex justify-between text-sm">
+                    <span className="text-slate-600">{pay.method === 'credit' ? 'All on credit' : left > 0.009 ? 'Part paid · on credit' : 'Paid in full'}</span>
+                    <span className="font-semibold tabular-nums">{left > 0.009 ? `Due ${money(left)}` : money(paid)}</span>
+                  </div>
+                </div>
+              );
+            })()}
             <button type="submit" className="btn-primary mt-4 w-full !py-3 text-base" disabled={saving || !form.supplierId || !items.length} data-testid="pb-post">
               {saving ? 'Saving…' : editing ? 'Save changes (Ctrl+S)' : order ? 'Save purchase order (Ctrl+S)' : 'Post bill & stock IN (Ctrl+S)'}
             </button>
@@ -456,7 +505,7 @@ export default function PurchaseBillForm({
                 ? 'Saved as a draft: approve / send it from Purchase Orders, then use Receive / Bill when the goods arrive.'
                 : editing
                 ? 'Stock and the supplier balance move by the difference from the bill as it was.'
-                : 'Posting adds the stock to the warehouse and the total to the supplier’s payable. Pay it later from Payment Vouchers.'}
+                : 'Posting adds the stock to the warehouse and the total to the supplier’s payable. A payment chosen above is saved as a posted payment voucher against this bill; otherwise pay it later from Payment Vouchers.'}
             </p>
           </Card>
         </aside>
