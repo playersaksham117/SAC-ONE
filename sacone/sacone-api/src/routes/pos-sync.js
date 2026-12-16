@@ -18,6 +18,8 @@ import { signInLimit } from '../core/login-guard.js';
 import { posPairing } from '../services/pos-pairing.js';
 import { cashDrawerService } from '../services/cash-drawer.js';
 import { deliveryChallanService } from '../services/delivery-challans.js';
+import { allCustomersAgeing, customerAgeing } from '../services/party-statements.js';
+import { crmService } from '../services/crm.js';
 
 /** Tables behind what a terminal pulls (catalogue, stock, customers, staff, settings). */
 const POS_PULL_TABLES = new Set([
@@ -197,6 +199,40 @@ function challanActor(req) {
   const has = (key) => perms.includes('*') || perms.includes(key);
   return { actor: { user: { id: userId, fullName: staff.fullName, email: staff.email || '' }, permissions: perms }, has };
 }
+/**
+ * Customer dues by age (same as the ERP statement), for staff who may collect payments or see
+ * sales. A payment reminder sent from the terminal is noted on the customer's CRM timeline (with
+ * an optional follow-up) when the staff member may add CRM activity.
+ */
+function duesActor(req) {
+  const { actor, has } = challanActor(req);
+  if (!has('parties.customer_receipts.create') && !has('pos.sales.view') && !has('parties.customers.view')) {
+    throw new AppError('Not allowed to see customer dues', 403);
+  }
+  return { actor: { ...actor, permissions: ['parties.customers.view'] }, has, staff: actor };
+}
+posSyncRouter.get('/customers/ageing', asyncHandler(async (req, res) => {
+  sendSuccess(res, allCustomersAgeing(duesActor(req).actor));
+}));
+posSyncRouter.get('/customers/:id/ageing', asyncHandler(async (req, res) => {
+  sendSuccess(res, customerAgeing(req.params.id, duesActor(req).actor));
+}));
+posSyncRouter.post('/customers/:id/reminder', asyncHandler(async (req, res) => {
+  const { has, staff } = duesActor(req);
+  if (!has('crm.activities.create')) return sendSuccess(res, { logged: false });
+  const b = req.body || {};
+  const channel = ['whatsapp', 'sms', 'share'].includes(b.channel) ? b.channel : 'whatsapp';
+  const tone = ['friendly', 'firm', 'final'].includes(b.tone) ? b.tone : 'friendly';
+  const amount = Math.max(Number(b.amount) || 0, 0).toFixed(2);
+  const who = { ...staff, permissions: ['crm.activities.create', 'crm.activities.view'] };
+  crmService.addActivity({ customerId: req.params.id, kind: channel === 'whatsapp' ? 'whatsapp' : 'call', notes: `Payment reminder (${tone}) sent from SAC-POS by ${channel}: ₹${amount}` }, who);
+  let followUp = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(b.followUpDate || ''))) {
+    crmService.addFollowUp({ customerId: req.params.id, kind: 'call', dueDate: b.followUpDate, purpose: `Payment follow-up: ₹${amount}` }, who);
+    followUp = b.followUpDate;
+  }
+  sendSuccess(res, { logged: true, followUp });
+}));
 posSyncRouter.get('/challans', asyncHandler(async (req, res) => {
   const { actor, has } = challanActor(req);
   if (!has('pos.sales.view') && !has('pos.sales.create')) throw new AppError('Not allowed to see delivery challans', 403);

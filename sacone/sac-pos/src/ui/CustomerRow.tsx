@@ -2,13 +2,14 @@ import { Text, View } from 'react-native';
 import { formatMoney } from '../domain/money';
 import type { Customer } from '../domain/types';
 import type { LocalCustomer } from '../store/catalog';
+import type { CustomerDue } from '../store/ageing';
 import { Badge, Card, Row, colors, font, space } from './components';
 
 /**
  * One customer in a list: name, then the address (so two customers with the same name are told
  * apart by where they are), then mobile / GSTIN / code. `sameName` > 1 marks a look-alike.
  */
-export function CustomerRow({ c, onPress, selected, sameName = 1 }: { c: Customer; onPress: () => void; selected?: boolean; sameName?: number }) {
+export function CustomerRow({ c, onPress, selected, sameName = 1, due }: { c: Customer; onPress: () => void; selected?: boolean; sameName?: number; due?: CustomerDue }) {
   const local = c.isLocal ? (c as LocalCustomer) : null;
   const place = [c.address, c.city, c.state].filter(Boolean).join(', ');
   const ids = [c.phone, c.gstin ? `GSTIN ${c.gstin}` : null, sameName > 1 || !c.phone ? c.code : null].filter(Boolean).join(' · ');
@@ -32,6 +33,9 @@ export function CustomerRow({ c, onPress, selected, sameName = 1 }: { c: Custome
         </View>
         <View style={{ alignItems: 'flex-end', gap: 4 }}>
           {c.outstanding > 0 ? <Text style={{ fontWeight: '800', color: colors.warning }}>{formatMoney(c.outstanding)}</Text> : null}
+          {due && due.overdue > 0.009 ? (
+            <Text style={{ fontSize: font.xs, fontWeight: '700', color: colors.danger }}>Overdue {formatMoney(due.overdue)} · {due.oldestDaysOverdue}d</Text>
+          ) : null}
           {local ? <Badge tone={local.sync === 'review' ? 'danger' : local.sync === 'synced' ? 'success' : 'warning'} label={local.sync === 'synced' ? 'Sent' : local.sync === 'review' ? 'Review' : 'New'} /> : null}
         </View>
       </Row>

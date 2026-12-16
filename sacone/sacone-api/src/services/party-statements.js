@@ -666,3 +666,25 @@ export class PartyStatementService {
 }
 
 export const partyStatementService = new PartyStatementService();
+
+/** One customer's ageing as on a statement (for SAC-POS). */
+export function customerAgeing(customerId, actor) {
+  return statementAgeing(partyStatementService.customerOutstanding({ customerId }, actor), 'customer');
+}
+
+/**
+ * Every customer's ageing in short (for the SAC-POS dues list): what is open, what is overdue,
+ * the oldest bill's days overdue and the amount per bucket.
+ */
+export function allCustomersAgeing(actor) {
+  const out = {};
+  for (const i of partyStatementService.customerOutstanding({}, actor).items) {
+    const c = out[i.customerId] || (out[i.customerId] = { total: 0, overdue: 0, oldestDaysOverdue: 0, bills: 0, buckets: Object.fromEntries(AGEING_BUCKETS.map((k) => [k, 0])) });
+    c.total = round2(c.total + i.dueAmount);
+    if (i.daysOverdue > 0) c.overdue = round2(c.overdue + i.dueAmount);
+    c.oldestDaysOverdue = Math.max(c.oldestDaysOverdue, i.daysOverdue);
+    c.bills += 1;
+    c.buckets[i.ageingBucket] = round2(c.buckets[i.ageingBucket] + i.dueAmount);
+  }
+  return { asOf: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), buckets: AGEING_BUCKETS, customers: out };
+}

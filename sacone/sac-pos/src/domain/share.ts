@@ -137,3 +137,54 @@ export function paymentReminderText(input: {
     'Please ignore this if you have already paid. Thank you.',
   ].filter((x) => x !== null).join('\n');
 }
+
+/** A bill as the server ages it (for the reminder text). */
+export interface AgedBill { number: string; date: string; due: number; daysOverdue: number }
+
+const dmy = (d: string) => new Date(`${String(d).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/**
+ * Payment reminder from the server's ageing (same figures as the ERP statement): a tone (friendly /
+ * firm / final notice), the overdue amount or the whole balance, the open bills with days overdue,
+ * and the shop's UPI ID.
+ */
+export function agedReminderText(input: {
+  customerName: string;
+  shopName?: string | null;
+  upiId?: string | null;
+  asOf: string;
+  total: number;
+  overdue: number;
+  oldestDaysOverdue: number;
+  bills: AgedBill[];
+  tone: 'friendly' | 'firm' | 'final';
+  overdueOnly: boolean;
+}): string {
+  const onlyLate = input.overdueOnly && input.overdue > 0.009;
+  const amount = onlyLate ? input.overdue : input.total;
+  const word = onlyLate ? 'overdue' : 'due';
+  const bills = input.bills.filter((b) => b.due > 0.009 && (!onlyLate || b.daysOverdue > 0))
+    .sort((a, b) => b.daysOverdue - a.daysOverdue);
+  const shown = bills.slice(0, 10);
+  const lead = {
+    friendly: `This is a gentle reminder that *${formatMoney(amount)}* is ${word} on your account as on ${dmy(input.asOf)}.`,
+    firm: `Our records show *${formatMoney(amount)}* ${word} on your account as on ${dmy(input.asOf)}${input.oldestDaysOverdue > 0 ? `, the oldest bill being ${input.oldestDaysOverdue} days past due` : ''}. Please clear the payment at the earliest.`,
+    final: `Despite earlier reminders, *${formatMoney(amount)}* remains ${word} on your account as on ${dmy(input.asOf)}. Please clear it within 7 days.`,
+  }[input.tone];
+  return [
+    input.shopName ? `*${cleanText(input.shopName, 60)}*` : null,
+    input.tone === 'final' ? '*Final payment notice*' : '*Payment reminder*',
+    '',
+    `Dear ${cleanText(input.customerName, 60) || 'Customer'},`,
+    lead,
+    ...(shown.length ? ['', 'Pending bills:', ...shown.map((b, i) => `${i + 1}. ${cleanText(b.number, 40)} | ${dmy(b.date)} | ${formatMoney(b.due)}${b.daysOverdue > 0 ? ` (${b.daysOverdue} day${b.daysOverdue === 1 ? '' : 's'} overdue)` : ''}`), bills.length > shown.length ? `…and ${bills.length - shown.length} more` : null] : []),
+    '',
+    input.upiId ? `Pay by UPI: ${cleanText(input.upiId, 80)}` : null,
+    'If already paid, please share the payment details and ignore this message. Thank you.',
+  ].filter((x) => x !== null).join('\n');
+}
+
+/** SMS app link with the text filled in (Android and iPhone differ in the separator). */
+export function smsUrl(text: string, mobile10: string | null | undefined, ios: boolean): string {
+  return `sms:${mobile10 ? `+91${mobile10}` : ''}${ios ? '&' : '?'}body=${encodeURIComponent(text)}`;
+}

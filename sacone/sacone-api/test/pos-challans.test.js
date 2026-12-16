@@ -110,3 +110,30 @@ test('closing as returned brings the stock back; it cannot be closed twice', asy
   const open = await must('GET', `/api/v1/sync/challans?userId=${t.ownerId}&status=open`, { device: t.device });
   assert.equal(open.items.length, 0);
 });
+
+test('a terminal sees customer dues by age and notes a payment reminder on the CRM timeline', async () => {
+  const made = await must('POST', '/api/customers', { token: t.owner, body: { name: 'POS AGEING CUSTOMER', phone: '9876543210' } });
+  const c = made.customer || made;
+  const day = (p) => new Date(Date.now() + 330 * 60000 + p * 86400000).toISOString().slice(0, 10);
+  const ins = getDatabase().prepare(`INSERT INTO pos_sales (id, invoice_number, warehouse_id, customer_id, status, grand_total, amount_paid, amount_credit, payment_status, due_date, created_at, completed_at)
+    VALUES (?, ?, ?, ?, 'completed', ?, 0, ?, 'credit', ?, ?, ?)`);
+  ins.run('ag1', 'AG-1', t.warehouseId, c.id, 1000, 1000, day(5), `${day(-25)}T06:00:00.000Z`, `${day(-25)}T06:00:00.000Z`);
+  ins.run('ag2', 'AG-2', t.warehouseId, c.id, 600, 600, day(-100), `${day(-130)}T06:00:00.000Z`, `${day(-130)}T06:00:00.000Z`);
+
+  assert.equal((await call('GET', `/api/v1/sync/customers/${c.id}/ageing?userId=nobody`, { device: t.device })).status, 403);
+  const one = await must('GET', `/api/v1/sync/customers/${c.id}/ageing?userId=${t.ownerId}`, { device: t.device });
+  assert.equal(one.total, 1600);
+  assert.equal(one.overdueTotal, 600);
+  assert.equal(one.buckets.find((b) => b.key === '91-180').amount, 600);
+  assert.equal(one.oldestDaysOverdue, 100);
+
+  const all = await must('GET', `/api/v1/sync/customers/ageing?userId=${t.ownerId}`, { device: t.device });
+  assert.equal(all.customers[c.id].overdue, 600);
+  assert.equal(all.customers[c.id].bills, 2);
+
+  const logged = await must('POST', `/api/v1/sync/customers/${c.id}/reminder`, { device: t.device, body: { userId: t.ownerId, channel: 'whatsapp', tone: 'firm', amount: 600, followUpDate: day(3) } });
+  assert.deepEqual(logged, { logged: true, followUp: day(3) });
+  const db = getDatabase();
+  assert.match(db.prepare('SELECT notes FROM crm_activities WHERE customer_id = ?').get(c.id).notes, /Payment reminder \(firm\).*WhatsApp|whatsapp/);
+  assert.equal(db.prepare('SELECT due_date FROM crm_followups WHERE customer_id = ?').get(c.id).due_date, day(3));
+});

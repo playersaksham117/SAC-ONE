@@ -21,6 +21,25 @@ export interface CompanyInfo {
 }
 
 /** Delivery challan (goods out without a sale: on approval, job work, sample); made in the ERP or here. */
+/** Ageing buckets: days past the due date (no due date: the bill date). */
+export type AgeingBucket = 'current' | '1-30' | '31-60' | '61-90' | '91-180' | '180+';
+/** One customer's open bills by age, as the ERP statement shows them (as of today). */
+export interface CustomerAgeing {
+  asOf: string;
+  buckets: { key: AgeingBucket; amount: number; count: number }[];
+  total: number;
+  overdueTotal: number;
+  oldestDaysOverdue: number;
+  items: { id: string; number: string; date: string; dueDate: string | null; amount: number; paid: number; due: number; daysOverdue: number; bucket: AgeingBucket }[];
+  firmName: string;
+}
+/** Every customer's dues in short, by customer id. */
+export interface CustomersAgeing {
+  asOf: string;
+  customers: Record<string, { total: number; overdue: number; oldestDaysOverdue: number; bills: number; buckets: Record<AgeingBucket, number> }>;
+}
+export type ReminderTone = 'friendly' | 'firm' | 'final';
+
 export type ChallanPurpose = 'approval' | 'job_work' | 'sample' | 'other';
 export type ChallanStatus = 'open' | 'returned' | 'invoiced' | 'kept' | 'cancelled';
 export interface DeliveryChallan {
@@ -295,6 +314,15 @@ export const sync = {
   /** Close: returned (stock back), invoiced (billed on SAC-POS; give the bill number), kept, or cancelled. */
   closeChallan: (c: DeviceConfig, id: string, body: { userId: string; as: 'returned' | 'invoiced' | 'kept' | 'cancelled'; invoiceNumber?: string; note?: string }) =>
     request<DeliveryChallan>(c.baseUrl, `/api/v1/sync/challans/${encodeURIComponent(id)}/close`, { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 30000 }),
+
+  /** Customer dues by age (online only; staff who may collect payments or see sales). */
+  customerAgeing: (c: DeviceConfig, userId: string, customerId: string) =>
+    request<CustomerAgeing>(c.baseUrl, `/api/v1/sync/customers/${encodeURIComponent(customerId)}/ageing`, { query: { userId }, headers: deviceHeaders(c), timeoutMs: 20000 }),
+  customersAgeing: (c: DeviceConfig, userId: string) =>
+    request<CustomersAgeing>(c.baseUrl, '/api/v1/sync/customers/ageing', { query: { userId }, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  /** Notes a sent payment reminder on the customer's CRM timeline (and a follow-up), when the staff may. */
+  logReminder: (c: DeviceConfig, customerId: string, body: { userId: string; channel: 'whatsapp' | 'sms' | 'share'; tone: ReminderTone; amount: number; followUpDate?: string }) =>
+    request<{ logged: boolean; followUp: string | null }>(c.baseUrl, `/api/v1/sync/customers/${encodeURIComponent(customerId)}/reminder`, { method: 'POST', body, headers: deviceHeaders(c) }),
 
   /** The newest SAC-POS app on the shop server (null when it has none yet). */
   appLatest: (c: DeviceConfig) =>
