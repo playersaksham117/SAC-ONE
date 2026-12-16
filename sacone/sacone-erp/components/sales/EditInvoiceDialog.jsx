@@ -53,6 +53,9 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
         const list = custs.items || custs || [];
         setCustomers(list.some((c) => c.id === s.customerId) ? list : [{ id: s.customerId, name: s.customerName }, ...list]);
         const paid = (s.payments || []).find((p) => p.method !== 'credit');
+        const sumOf = (list) => Math.round(list.reduce((t, p) => t + Number(p.amount || 0), 0) * 100) / 100;
+        const tendered = (s.payments || []).length ? sumOf(s.payments.filter((p) => p.method !== 'credit')) : Number(s.amountPaid || 0);
+        const creditTendered = (s.payments || []).length ? sumOf(s.payments.filter((p) => p.method === 'credit')) : Number(s.amountCredit || 0);
         setForm({
           customerId: s.customerId,
           items: s.items.map((i) => ({
@@ -75,9 +78,10 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
           originalDate: istDay(s.completedAt || s.createdAt),
           invoiceDiscount: s.invoiceDiscount || 0,
           paymentMethod: paid ? paid.method : 'credit',
-          amountReceived: s.amountPaid,
-          // A fully paid bill stays fully paid when the total changes (unless the amount is typed).
-          followTotal: Number(s.amountCredit || 0) <= 0.009,
+          // what was paid at billing (money from customer receipts later stays with the receipts)
+          amountReceived: tendered,
+          // A bill paid in full at billing stays fully paid when the total changes (unless the amount is typed).
+          followTotal: creditTendered <= 0.009,
           notes: s.notes || '',
           paymentAccountId: paid?.paymentAccountId || '',
           customerPoNumber: s.customerPoNumber || '',

@@ -819,14 +819,18 @@ export class PosService {
     }
   }
 
-  #editableSale(id, verb) {
+  /**
+   * `allowReceipts`: an edit keeps the customer receipts set against the bill (they move to the
+   * corrected bill); a delete still needs them removed first.
+   */
+  #editableSale(id, verb, { allowReceipts = false } = {}) {
     const sale = saleRepo.findById(id);
     if (!sale) throw new AppError('Sale not found', 404);
     if (sale.status === 'voided') throw new AppError('This invoice is already deleted', 400);
     if (sale.status !== 'completed') {
       throw new AppError(`This invoice has returns; it cannot be ${verb}. Handle it with a return instead.`, 400, 'SALE_HAS_RETURNS');
     }
-    if (saleRepo.receiptAllocationCount(id) > 0) {
+    if (!allowReceipts && saleRepo.receiptAllocationCount(id) > 0) {
       throw new AppError(`A customer receipt is allocated to this invoice; remove that allocation before it can be ${verb}.`, 400, 'SALE_HAS_RECEIPTS');
     }
     if (saleRepo.commissionPaid(id) > 0) {
@@ -893,9 +897,21 @@ export class PosService {
 
   editSale(id, data = {}, actor, req) {
     this.#assertOwner(actor, 'edit');
-    const old = this.#editableSale(id, 'edited');
+    const old = this.#editableSale(id, 'edited', { allowReceipts: true });
     if (!Array.isArray(data.items) || !data.items.length) throw new AppError('An invoice needs at least one item', 400);
     const customerId = data.customerId ?? old.customerId;
+    // Customer receipts set against this bill move to the corrected bill; a posted one keeps its
+    // money there (so the bill must keep at least that much on credit / on account).
+    const db = getDatabase();
+    const allocs = db.prepare(`
+      SELECT a.id, a.allocated_amount AS amount, r.status, r.voucher_number AS voucher
+      FROM customer_receipt_allocations a JOIN customer_receipts r ON r.id = a.receipt_id
+      WHERE a.document_type = 'sales_invoice' AND a.document_id = ? AND r.status != 'cancelled'`).all(id);
+    const receivedByReceipt = Math.round(allocs.filter((a) => a.status === 'posted').reduce((t, a) => t + Number(a.amount), 0) * 100) / 100;
+    const vouchers = [...new Set(allocs.map((a) => a.voucher))].join(', ');
+    if (allocs.length && customerId !== old.customerId) {
+      throw new AppError(`Customer receipt ${vouchers} is set against this invoice; it cannot move to another customer. Change the receipt first.`, 400, 'SALE_HAS_RECEIPTS');
+    }
     const invoiceDiscount = data.invoiceDiscount ?? old.invoiceDiscount;
 
     // Either explicit payments, or one method + amount received (the rest goes on credit).
@@ -962,9 +978,23 @@ export class PosService {
       });
       // A new bill date (admin) moves the invoice; otherwise it keeps its original date.
       saleRepo.restoreOrigin(created.id, { createdAt: data.billDate && created.completedAt.slice(0, 10) !== String(old.completedAt || old.createdAt).slice(0, 10) ? created.completedAt : old.createdAt, createdBy: old.createdBy });
+      if (allocs.length) {
+        if (Number(created.amountCredit || 0) + 0.01 < receivedByReceipt) {
+          throw new AppError(`₹${receivedByReceipt.toFixed(2)} was received against this invoice by receipt ${vouchers}. Keep at least that much on credit (on account) in the corrected invoice, or change the receipt first.`, 400, 'SALE_HAS_RECEIPTS');
+        }
+        db.prepare("UPDATE customer_receipt_allocations SET document_id = ? WHERE document_type = 'sales_invoice' AND document_id = ?").run(created.id, id);
+        if (receivedByReceipt > 0) {
+          // the receipt already lowered the customer's balance when it was posted
+          repos.customerReceipts.applyInvoiceAllocation(created.id, receivedByReceipt);
+          customerRepo.adjustOutstanding(customerId, -receivedByReceipt);
+        }
+      }
       return created;
     })();
 
+    if (allocs.length) {
+      try { commissionService.refreshForSalePayment(updated.id, actor, req); } catch (err) { console.error('Commission refresh after edit failed:', err.message); }
+    }
     auditRepo.create({
       userId: actor.user.id, userName: actor.user.fullName,
       action: 'update', module: 'pos', recordType: 'pos_sale', recordId: updated.id,
