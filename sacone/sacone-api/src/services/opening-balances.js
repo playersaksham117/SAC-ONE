@@ -265,3 +265,65 @@ export class OpeningBalanceService {
 }
 
 export const openingBalanceService = new OpeningBalanceService();
+
+/* ───────────── from the product / customer / supplier forms ───────────── */
+
+const blank = (v) => v === undefined || v === null || v === '';
+
+/**
+ * Create or edit a customer / supplier with its opening balance in one go (all or nothing).
+ * body.openingBalance = { amount, asOfDate? }; left out = unchanged.
+ */
+export function savePartyWithOpening(type, body, save, actor, req) {
+  const { openingBalance, ...rest } = body || {};
+  return getDatabase().transaction(() => {
+    const result = save(rest);
+    if (openingBalance && !blank(openingBalance.amount)) {
+      const party = result?.customer || result?.supplier || result;
+      const amount = Number(openingBalance.amount);
+      if (!Number.isFinite(amount)) throw new AppError('Opening balance must be a number', 400);
+      openingBalanceService.saveParty({ type, entries: [{ partyId: party.id, amount, asOfDate: openingBalance.asOfDate }] }, actor, req);
+    }
+    return result;
+  })();
+}
+
+/**
+ * Create or edit a product with its opening stock in one go. body.openingStock =
+ * { quantity, unitCost?, warehouseId? }; left out = unchanged. A new product posts its opening
+ * stock; changing it later is a correction (firm admin), as on the Opening balances page.
+ */
+export function saveProductWithOpening(body, save, actor, req, { isNew }) {
+  const { openingStock, ...rest } = body || {};
+  return getDatabase().transaction(() => {
+    const product = save(rest);
+    if (openingStock && !blank(openingStock.quantity)) {
+      const quantity = Number(openingStock.quantity);
+      if (!Number.isFinite(quantity) || quantity < 0) throw new AppError('Opening stock must be 0 or more', 400);
+      const unitCost = blank(openingStock.unitCost) ? null : Number(openingStock.unitCost);
+      if (isNew) {
+        if (quantity > 0) {
+          openingBalanceService.postOpeningStock({ warehouseId: openingStock.warehouseId || undefined, lines: [{ productId: product.id, quantity, unitCost }] }, actor, req);
+        }
+      } else {
+        const current = productOpening(product.id, openingStock.warehouseId);
+        if (Math.abs(current.openingQty - quantity) > 1e-6 || (unitCost !== null && Math.abs(unitCost - Number(product.purchasePrice || 0)) > 0.0001)) {
+          openingBalanceService.setOpeningStock({ warehouseId: current.warehouse?.id, productId: product.id, openingQty: quantity, unitCost }, actor, req);
+        }
+      }
+    }
+    return product;
+  })();
+}
+
+/** A product's opening stock in a warehouse (default warehouse if none given). */
+export function productOpening(productId, warehouseId) {
+  const warehouse = warehouseId ? repos.warehouses.findById(warehouseId) : repos.warehouses.findDefault();
+  if (!warehouse) return { warehouse: null, openingQty: 0 };
+  const q = getDatabase().prepare(`
+    SELECT COALESCE(SUM(quantity_in - quantity_out), 0) AS q FROM inventory_movements
+    WHERE product_id = ? AND warehouse_id = ? AND status = 'completed'
+      AND (movement_type = 'opening_stock' OR reference_type = 'opening_stock_edit')
+  `).get(productId, warehouse.id).q;
+  return { warehouse: { id: warehouse.id, name: warehouse.name }, openingQty: round2(q) };
+}

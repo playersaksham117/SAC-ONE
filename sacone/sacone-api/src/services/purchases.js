@@ -14,6 +14,7 @@ import { stateCodeOf } from '../core/gst-state.js';
 import { addDays } from './aging.js';
 import { assertSupplierInvoiceFree, refKey } from '../core/duplicate-refs.js';
 import { supplierPaymentVoucherService } from './supplier-payment-vouchers.js';
+import { deleteBillSerials, planBillSerials, saveBillSerials, serialsByBillLine } from './purchase-serials.js';
 
 const purchaseRepo = repos.purchases;
 const productRepo = repos.products;
@@ -197,6 +198,23 @@ function allocateDocNumber(documentType) {
   if (!firm) throw new AppError('Company not configured', 400);
   numberingRepo.ensureDefaultSeries(firm.id);
   return numberingRepo.allocateNumber(firm.id, documentType);
+}
+
+/** A bill with each line's serial numbers. */
+function withSerials(bill) {
+  if (!bill) return bill;
+  const serials = serialsByBillLine(bill.id);
+  return { ...bill, items: bill.items.map((item, idx) => ({ ...item, serials: serials[item.sortOrder ?? idx] || [] })) };
+}
+
+/** Lines for serial planning: what the form sent (serials / generate) with the product found. */
+function serialLines(rawItems = [], enriched) {
+  return enriched.map((line, idx) => ({
+    product: productRepo.findById(line.productId),
+    quantity: line.quantity,
+    serials: rawItems[idx]?.serials,
+    generateSerials: rawItems[idx]?.generateSerials === true,
+  }));
 }
 
 /** How a purchase bill is paid at entry; null = on credit (pay later). */
@@ -518,7 +536,8 @@ export class PurchaseService {
     if (!bill) throw new AppError('Purchase bill not found', 404);
     // How much of each line is already on debit notes (for the return form).
     const returned = purchaseRepo.returnedQtyByBillItem(bill.id);
-    bill.items = bill.items.map((item) => ({ ...item, returnedQuantity: round2(returned.get(item.id) || 0) }));
+    const serials = serialsByBillLine(bill.id);
+    bill.items = bill.items.map((item, idx) => ({ ...item, returnedQuantity: round2(returned.get(item.id) || 0), serials: serials[item.sortOrder ?? idx] || [] }));
     return bill;
   }
 
@@ -531,7 +550,7 @@ export class PurchaseService {
    */
   createBill(data, actor, req) {
     const pay = billPaymentFrom(data.payment);
-    if (!pay) return this.#createBill(data, actor, req);
+    if (!pay) return withSerials(this.#createBill(data, actor, req));
     authService.checkPermission(actor.permissions, 'parties.supplier_payments.create');
     authService.checkPermission(actor.permissions, 'parties.supplier_payments.approve');
     if (pay.paymentAccountId && !repos.financeAccounts.findById(pay.paymentAccountId)) throw new AppError('Choose a valid account for the payment', 400);
@@ -558,7 +577,7 @@ export class PurchaseService {
           post: true,
         }, actor, req);
       }
-      return purchaseRepo.findBillById(bill.id);
+      return withSerials(purchaseRepo.findBillById(bill.id));
     })();
   }
 
@@ -570,10 +589,11 @@ export class PurchaseService {
     assertSupplierInvoiceFree(data.supplierId, data.supplierInvoiceNumber);
     const unregistered = unregisteredFor(data);
     const { totals, items } = buildPurchaseTotals(enriched, data.supplierId, { unregistered });
+    const billDate = data.billDate || new Date().toISOString().slice(0, 10);
+    const serialPlan = planBillSerials(serialLines(data.items, enriched), { billDate });
     const doc = allocateDocNumber('purchase_bill');
     const warehouseId = data.warehouseId || null;
 
-    const billDate = data.billDate || new Date().toISOString().slice(0, 10);
     const creditDays = repos.suppliers.findById(data.supplierId)?.creditDays;
     const bill = purchaseRepo.createBillWithItems({
       billNumber: doc.documentNumber,
@@ -617,6 +637,7 @@ export class PurchaseService {
     }
 
     purchaseRepo.markBillStockPosted(bill.id);
+    if (serialPlan.some((p) => p.serials.length)) saveBillSerials(bill.id, serialPlan, actor.user.id);
 
     if (data.purchaseOrderId) {
       const po = purchaseRepo.findOrderById(data.purchaseOrderId);
@@ -677,6 +698,9 @@ export class PurchaseService {
     const warehouseId = data.warehouseId !== undefined ? (data.warehouseId || null) : oldWh;
     const billDate = data.billDate || old.billDate;
     if (!/^\d{4}-\d{2}-\d{2}/.test(String(billDate))) throw new AppError('Bill date must be a date', 400);
+    // serials are re-saved only when the edit sends them (the edit form always does)
+    const sendsSerials = (data.items || []).some((i) => i.serials !== undefined || i.generateSerials);
+    const serialPlan = sendsSerials ? planBillSerials(serialLines(data.items, enriched), { billDate, exceptBillId: old.id }) : null;
 
     const updated = getDatabase().transaction(() => {
       // Stock: only the difference per product (all of it when the warehouse changes).
@@ -728,6 +752,7 @@ export class PurchaseService {
         isUnregistered: unregistered,
       }, items);
       for (const line of items) productRepo.update(line.productId, { purchasePrice: netRate(line) });
+      if (serialPlan) saveBillSerials(old.id, serialPlan, actor.user.id);
       return purchaseRepo.findBillById(old.id);
     })();
 
@@ -811,6 +836,7 @@ export class PurchaseService {
           purchaseRepo.setOrderStatus(po.id, all ? 'received' : any ? 'partial' : 'sent');
         }
       }
+      deleteBillSerials(bill.id);
       purchaseRepo.deleteBill(bill.id);
     })();
 

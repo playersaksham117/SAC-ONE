@@ -257,6 +257,8 @@ export default function PurchasesWorkspace() {
         discountPercent: Number(l.discountPercent) || 0,
         hsnCode: l.hsnCode || '',
         batchNumber: l.batchNumber || null,
+        serials: String(l.serials || '').split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean),
+        generateSerials: Boolean(l.generateSerials),
       }));
       if (editBillId) {
         const { purchaseOrderId: _po, ...form } = billForm;
@@ -420,6 +422,8 @@ export default function PurchasesWorkspace() {
         hsnCode: i.hsnCode || '',
         gstPercentage: i.gstPercentage,
         batchNumber: i.batchNumber || '',
+        serials: (i.serials || []).join('\n'),
+        generateSerials: false,
       })));
       setEditBillId(bill.id);
       setBillModal(true);

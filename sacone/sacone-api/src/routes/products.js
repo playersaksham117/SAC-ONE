@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
+import { saveProductWithOpening } from '../services/opening-balances.js';
 import {
   categoryService,
   subCategoryService,
@@ -108,11 +109,11 @@ productRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 productRouter.post('/', asyncHandler(async (req, res) => {
-  sendSuccess(res, productService.create(req.body, req.actor, req), 201);
+  sendSuccess(res, saveProductWithOpening(req.body, (body) => productService.create(body, req.actor, req), req.actor, req, { isNew: true }), 201);
 }));
 
 productRouter.put('/:id', asyncHandler(async (req, res) => {
-  sendSuccess(res, productService.update(req.params.id, req.body, req.actor, req));
+  sendSuccess(res, saveProductWithOpening(req.body, (body) => productService.update(req.params.id, body, req.actor, req), req.actor, req, { isNew: false }));
 }));
 
 productRouter.post('/:id/deactivate', asyncHandler(async (req, res) => {

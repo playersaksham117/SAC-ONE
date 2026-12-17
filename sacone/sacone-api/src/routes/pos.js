@@ -4,6 +4,7 @@ import { noStore, rateLimit } from '../core/rate-limit.js';
 import { authenticate } from '../middleware/auth.js';
 import { documentLinkService } from '../services/document-links.js';
 import { customerService, supplierService } from '../services/parties.js';
+import { savePartyWithOpening } from '../services/opening-balances.js';
 import { posService, settingsService } from '../services/pos.js';
 import { priceRealisationService } from '../services/price-realisation.js';
 import { saleProfitService } from '../services/sale-profit.js';
@@ -41,7 +42,7 @@ customerRouter.post('/import', asyncHandler(async (req, res) => {
 }));
 
 customerRouter.post('/', asyncHandler(async (req, res) => {
-  sendSuccess(res, customerService.create(req.body, req.actor, req), 201);
+  sendSuccess(res, savePartyWithOpening('customer', req.body, (body) => customerService.create(body, req.actor, req), req.actor, req), 201);
 }));
 
 customerRouter.post('/:id/credit-approval', asyncHandler(async (req, res) => {
@@ -98,7 +99,7 @@ customerRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 customerRouter.put('/:id', asyncHandler(async (req, res) => {
-  sendSuccess(res, customerService.update(req.params.id, req.body, req.actor, req));
+  sendSuccess(res, savePartyWithOpening('customer', req.body, (body) => customerService.update(req.params.id, body, req.actor, req), req.actor, req));
 }));
 
 export const supplierRouter = Router();
@@ -123,7 +124,7 @@ supplierRouter.post('/import', asyncHandler(async (req, res) => {
 }));
 
 supplierRouter.post('/', asyncHandler(async (req, res) => {
-  sendSuccess(res, supplierService.create(req.body, req.actor, req), 201);
+  sendSuccess(res, savePartyWithOpening('supplier', req.body, (body) => supplierService.create(body, req.actor, req), req.actor, req), 201);
 }));
 
 supplierRouter.get('/:id/summary', asyncHandler(async (req, res) => {
@@ -180,7 +181,7 @@ supplierRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 supplierRouter.put('/:id', asyncHandler(async (req, res) => {
-  sendSuccess(res, supplierService.update(req.params.id, req.body, req.actor, req));
+  sendSuccess(res, savePartyWithOpening('supplier', req.body, (body) => supplierService.update(req.params.id, body, req.actor, req), req.actor, req));
 }));
 
 export const settingsRouter = Router();

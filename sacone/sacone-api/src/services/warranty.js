@@ -5,6 +5,7 @@ import { periodEnd, periodText } from '../core/warranty.js';
 import { getDatabase } from '../database/connection.js';
 import { authService } from './index.js';
 import { batchService } from './batches.js';
+import { purchaseOfSerial } from './purchase-serials.js';
 
 /**
  * Serial numbers on invoice lines and Warranty Check: find a bill by invoice number or by a
@@ -154,7 +155,9 @@ export class WarrantyService {
     });
     // The batch itself (registered on a purchase bill or not), also when nothing is sold from it yet.
     const batches = batchService.origin(q);
-    return { query: q, today, results, batches };
+    // the serial on a purchase bill (where and when it was bought)
+    const purchased = purchaseOfSerial(q);
+    return { query: q, today, results, batches, purchased };
   }
 
   /** Add or correct the serial numbers of one invoice line later. */

@@ -127,7 +127,7 @@ export default function PurchaseBillForm({
   // the same product again on the next line, for a second batch of it
   const splitBatch = (idx) => setLines((prev) => {
     const src = prev[idx];
-    const copy = { ...src, quantity: 1, batchNumber: '' };
+    const copy = { ...src, quantity: 1, batchNumber: '', serials: '', generateSerials: false };
     return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
   });
 
@@ -414,6 +414,38 @@ export default function PurchaseBillForm({
                           aria-label={`Batch number of ${l.productLabel}`} data-testid={`pb-batch-${i}`} />
                       </div>
                     )}
+                    {!order && (() => {
+                      const typed = String(l.serials || '').split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
+                      const qty = Math.floor(Number(l.quantity) || 0);
+                      const open = l.showSerials || typed.length > 0 || l.generateSerials;
+                      if (!open) {
+                        return (
+                          <div className="mt-2 sm:pl-9">
+                            <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => update(idx, { showSerials: true })} data-testid={`pb-serials-open-${i}`}>
+                              + Serial numbers
+                            </button>
+                          </div>
+                        );
+                      }
+                      const toMake = l.generateSerials ? Math.max(0, qty - typed.length) : 0;
+                      return (
+                        <div className="mt-2 rounded-lg bg-slate-50 p-2 sm:ml-9" data-testid={`pb-serials-${i}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Serial numbers · {typed.length + toMake} of {qty}</span>
+                            <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                              <input type="checkbox" checked={Boolean(l.generateSerials)} onChange={(e) => update(idx, { generateSerials: e.target.checked })} data-testid={`pb-serials-gen-${i}`} />
+                              Generate {toMake > 0 ? toMake : ''} serial number{toMake === 1 ? '' : 's'} {typed.length ? 'for the rest' : 'for each unit'}
+                            </label>
+                          </div>
+                          <textarea rows={Math.min(4, Math.max(1, typed.length))} className="input-field mt-1 !min-h-0 !py-1.5 font-mono text-sm" style={{ textTransform: 'none' }}
+                            placeholder="Type or scan the maker's serial numbers, one per line (optional)"
+                            value={l.serials || ''} onChange={(e) => update(idx, { serials: e.target.value })} aria-label={`Serial numbers of ${l.productLabel}`} data-testid={`pb-serials-text-${i}`} />
+                          {typed.length > qty && <p className="mt-1 text-xs font-medium text-red-600">More serial numbers than units.</p>}
+                          {l.generateSerials && Number(l.quantity) !== qty && <p className="mt-1 text-xs font-medium text-red-600">Serial numbers can be generated only for whole units.</p>}
+                          {l.generateSerials && toMake > 0 && <p className="mt-1 text-xs text-slate-500">Numbered on save as {(l.sku || 'SN').toUpperCase()}-YYMMDD-0001 … (shown on the bill, findable in Warranty Check).</p>}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -425,7 +457,7 @@ export default function PurchaseBillForm({
             </div>
             <p className="mt-2 text-xs text-slate-400">
               Rates are before GST. HSN blank = the product&apos;s own code. Adding an item twice adds to its quantity.
-              {!order ? ' Posting sets each item’s purchase price to the rate less its discount. Batch No. registers the batch for Warranty Check; “+ Batch” puts the same item on a new line for another batch.' : ''}
+              {!order ? ' Posting sets each item’s purchase price to the rate less its discount. Batch No. registers the batch for Warranty Check; “+ Batch” puts the same item on a new line for another batch. Serial numbers (typed, scanned or generated) are saved with the bill and found in Warranty Check.' : ''}
             </p>
           </Card>
 
