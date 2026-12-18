@@ -326,7 +326,7 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
               <Button title="Hold" variant="secondary" icon="pause" onPress={hold} style={{ flex: 1 }} />
               <Button title={`Checkout ${formatMoney(totals.grandTotal)}`} icon="card-outline" onPress={() => router.push('/checkout')} style={{ flex: 2 }} testID="go-checkout" />
             </Row>
-            {canSell ? <Button title="Delivery challan (no sale)" icon="cube-outline" variant="ghost" size="sm" onPress={challan} style={{ marginTop: space.xs }} testID="go-challan" /> : null}
+            {canSell ? <Button title="Delivery challan (goods out, no sale)" icon="cube-outline" variant="secondary" onPress={challan} style={{ marginTop: space.sm }} testID="go-challan" /> : null}
             </>
           )}
         </View>

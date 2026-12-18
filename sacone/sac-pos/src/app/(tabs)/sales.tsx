@@ -19,6 +19,7 @@ export default function Sales() {
   const [q, setQ] = useState('');
   const canAllSales = useCan('viewAllSales');
   const canQuotes = useCan('viewQuotes');
+  const canChallans = useCan('viewSales');
   const allSales = useLedger((s) => s.sales);
   const returns = useLedger((s) => s.returns);
   const payments = useLedger((s) => s.payments);
@@ -68,6 +69,7 @@ export default function Sales() {
             {([['', 'All bills'], ['gst', 'GST invoices'], ['quick', 'Quick Bills']] as const).map(([v, l]) => (
               <Chip key={v} label={l} active={series === v} onPress={() => setSeries(v)} />
             ))}
+            {canChallans ? <Chip label="Delivery challans ›" active={false} onPress={() => router.push('/challans')} /> : null}
             <Text style={{ color: colors.textMuted, fontSize: font.xs, alignSelf: 'center' }}>{filteredSales.length} · {formatMoney(shownTotal)}</Text>
           </Row>
         ) : null}
