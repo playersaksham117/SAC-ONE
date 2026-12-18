@@ -13,6 +13,7 @@ import BulkDocumentBar from '../documents/BulkDocumentBar';
 import { runEach } from '../../lib/bulk-documents';
 import { shareFileName } from '../../lib/document-share';
 import EditInvoiceDialog from './EditInvoiceDialog';
+import ConvertQuickBillDialog from './ConvertQuickBillDialog';
 import ShortDescriptionDialog from './ShortDescriptionDialog';
 import CreditNoteDialog from '../notes/CreditNoteDialog';
 import { loadCreditNote } from '../../lib/note-documents';
@@ -90,6 +91,7 @@ export default function SalesInvoices() {
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState(null);
   const [editId, setEditId] = useState(null);
+  const [convertId, setConvertId] = useState(null);
   const [returnId, setReturnId] = useState(null);
   const [noteId, setNoteId] = useState(null);
   const [message, setMessage] = useState('');
@@ -358,6 +360,9 @@ Reason (optional):`);
                       {isOwner && s.status === 'completed' && (
                         <>
                           <button type="button" className="btn-secondary !min-h-0 whitespace-nowrap !px-3 !py-1.5 text-xs" title="Admin only" onClick={() => { setMessage(''); setEditId(s.id); }}>✏ Edit bill</button>
+                          {s.documentType === 'quick_bill' && (
+                            <button type="button" className="btn-secondary !min-h-0 whitespace-nowrap !px-3 !py-1.5 text-xs !text-violet-700" title="Admin only: make a GST invoice of this Quick Bill" onClick={() => { setMessage(''); setConvertId(s.id); }} data-testid={`convert-qb-${s.id}`}>→ GST invoice</button>
+                          )}
                           <button type="button" className="btn-secondary !min-h-0 !px-3 !py-1.5 text-xs !text-red-600" onClick={() => deleteInvoice(s)}>Delete</button>
                         </>
                       )}
@@ -381,6 +386,13 @@ Reason (optional):`);
           onSaved={(saved) => { setDescId(null); setMessage(`Short description saved on ${saved.invoiceNumber}.`); }}
         />
       )}
+      {convertId && (
+        <ConvertQuickBillDialog
+          saleId={convertId}
+          onClose={() => setConvertId(null)}
+          onSaved={(saved, from) => { setConvertId(null); setMessage(`Quick Bill ${from.invoiceNumber} converted to GST invoice ${saved.invoiceNumber}.`); load(true); }}
+        />
+      )}
       {editId && (
         <EditInvoiceDialog
           saleId={editId}
@@ -394,7 +406,12 @@ Reason (optional):`);
           load={() => loadInvoice(openId)}
           onClose={() => setOpenId(null)}
           action={isOwner && rows.find((r) => r.id === openId)?.status === 'completed' && (
-            <button type="button" className="btn-secondary text-sm" onClick={() => { setEditId(openId); setOpenId(null); setMessage(''); }}>✏ Edit bill</button>
+            <>
+              {rows.find((r) => r.id === openId)?.documentType === 'quick_bill' && (
+                <button type="button" className="btn-secondary text-sm !text-violet-700" onClick={() => { setConvertId(openId); setOpenId(null); setMessage(''); }}>→ GST invoice</button>
+              )}
+              <button type="button" className="btn-secondary text-sm" onClick={() => { setEditId(openId); setOpenId(null); setMessage(''); }}>✏ Edit bill</button>
+            </>
           )}
         />
       )}

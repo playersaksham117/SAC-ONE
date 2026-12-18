@@ -288,6 +288,14 @@ export default function PartiesPage() {
     }
   };
 
+  // Ledger tab: Quick Bills auto (left out when the firm also has GST invoices) / show / hide
+  const [qbMode, setQbMode] = useState('');
+  useEffect(() => { setQbMode(''); }, [selected?.id]);
+  useEffect(() => {
+    if (qbMode && detailTab === 'statement') loadDetail('statement');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qbMode]);
+
   const loadDetail = async (kind) => {
     if (!selected) return;
     setDetailTab(kind);
@@ -297,7 +305,7 @@ export default function PartiesPage() {
         if (kind === 'summary') {
           setSummary(await apiRequest(`/api/customers/${selected.id}/summary`));
         } else if (kind === 'statement') {
-          setStatement(await apiRequest(`/api/customers/${selected.id}/statement`));
+          setStatement(await apiRequest(`/api/customers/${selected.id}/statement${qbMode ? `?quickBills=${qbMode}` : ''}`));
         }
       } else {
         if (kind === 'summary') {
@@ -730,6 +738,19 @@ export default function PartiesPage() {
                       ? ` (ledger) · Outstanding ${money(statement.customer?.outstandingBalance)}`
                       : ` (ledger) · Payable ${money(statement.supplier?.outstandingPayable)}`}
                   </div>
+                  {statement.quickBills?.count > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-2 py-1.5 text-xs text-violet-900" data-testid="ledger-quick-bills">
+                      <span>
+                        {statement.quickBills.hidden
+                          ? `${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'} (${money(statement.quickBills.total)}, due ${money(statement.quickBills.due)}) not shown: this firm also bills them on GST invoices.`
+                          : `Includes ${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'}.`}
+                      </span>
+                      <label className="ml-auto flex items-center gap-1 font-semibold">
+                        <input type="checkbox" checked={!statement.quickBills.hidden} onChange={(e) => setQbMode(e.target.checked ? 'show' : 'hide')} />
+                        Show Quick Bills
+                      </label>
+                    </div>
+                  )}
                   <table className="min-w-full text-xs">
                     <thead className="bg-slate-50 text-left uppercase text-slate-500">
                       <tr>
