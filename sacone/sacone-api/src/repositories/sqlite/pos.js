@@ -2,6 +2,22 @@ import { getDatabase } from '../../database/connection.js';
 import { generateId, nowIso } from '../../core/utils.js';
 import { parseJsonObject } from '../../core/dispatch.js';
 
+// "SKU only" bill lines (pos_sale_items.sku_only). Added by the app, not a migration, so every firm
+// database gets it the first time a line is billed by SKU only.
+const skuOnlyReady = new WeakSet();
+function hasSkuOnlyColumn(db) {
+  if (skuOnlyReady.has(db)) return true;
+  const ok = db.prepare('PRAGMA table_info(pos_sale_items)').all().some((c) => c.name === 'sku_only');
+  if (ok) skuOnlyReady.add(db);
+  return ok;
+}
+function ensureSkuOnlyColumn(db) {
+  if (hasSkuOnlyColumn(db)) return;
+  db.prepare('ALTER TABLE pos_sale_items ADD COLUMN sku_only INTEGER NOT NULL DEFAULT 0').run();
+  skuOnlyReady.add(db);
+}
+
+
 // Customer master lives in parties.js (shared by POS + CRM + future web store)
 export { CustomerRepository } from './parties.js';
 
@@ -117,6 +133,7 @@ function mapSaleItem(row) {
     guaranteeValue: row.guarantee_value || null,
     guaranteeUnit: row.guarantee_value ? row.guarantee_unit : null,
     shortDescription: row.short_description || null,
+    skuOnly: Boolean(row.sku_only) && Boolean(String(row.sku || '').trim()),
     batchNumber: row.batch_number || null,
     costAmount: row.cost_amount ?? null,
     basePrice: row.base_price ?? null,
@@ -535,9 +552,13 @@ export class PosSaleRepository {
     const desc = db.prepare('UPDATE pos_sale_items SET short_description = ? WHERE id = ? AND sale_id = ?');
     const cost = db.prepare('UPDATE pos_sale_items SET cost_amount = ? WHERE id = ? AND sale_id = ?');
     const batch = db.prepare('UPDATE pos_sale_items SET batch_number = ? WHERE id = ? AND sale_id = ?');
+    const skuOnlyLines = (details || []).filter((d) => d?.itemId && d.skuOnly !== undefined);
+    if (skuOnlyLines.some((d) => d.skuOnly)) ensureSkuOnlyColumn(db);
+    const skuOnly = skuOnlyLines.length && hasSkuOnlyColumn(db) ? db.prepare('UPDATE pos_sale_items SET sku_only = ? WHERE id = ? AND sale_id = ?') : null;
     db.transaction(() => {
       for (const d of details || []) {
         if (!d?.itemId) continue;
+        if (skuOnly && d.skuOnly !== undefined) skuOnly.run(d.skuOnly ? 1 : 0, d.itemId, saleId);
         if (d.description !== undefined && d.description !== null) desc.run(d.description || null, d.itemId, saleId);
         if (d.costAmount !== undefined) cost.run(d.costAmount, d.itemId, saleId);
         if (d.batchNumber !== undefined) batch.run(d.batchNumber, d.itemId, saleId);

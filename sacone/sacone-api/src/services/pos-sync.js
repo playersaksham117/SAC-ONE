@@ -132,6 +132,7 @@ function phoneSale(s) {
       taxableAmount: i.taxableAmount, gstAmount: i.gstAmount, lineTotal: i.lineTotal, quantityReturned: i.quantityReturned,
       warranty: period(i.warrantyValue, i.warrantyUnit), guarantee: period(i.guaranteeValue, i.guaranteeUnit),
       serialNumbers: i.serialNumbers || [], shortDescription: i.shortDescription || null, batchNumber: i.batchNumber || null,
+      skuOnly: Boolean(i.skuOnly),
     })),
     subtotal: s.subtotal, itemDiscountTotal: s.itemDiscountTotal, invoiceDiscount: s.invoiceDiscount,
     taxableAmount: s.taxableAmount, cgstAmount: s.cgstAmount, sgstAmount: s.sgstAmount, igstAmount: s.igstAmount,
@@ -661,6 +662,7 @@ export class PosSyncService {
       if (item.tax_rate != null) line.gstPercentage = num(item.tax_rate);
       // per-bill work description and the cost of providing the line (services)
       if (item.description != null) line.description = str(item.description);
+      if (item.sku_only === true || item.sku_only === 1) line.skuOnly = true;
       if (item.cost_amount != null && Number.isFinite(Number(item.cost_amount)) && Number(item.cost_amount) >= 0) line.costAmount = num(item.cost_amount);
       return line;
     });

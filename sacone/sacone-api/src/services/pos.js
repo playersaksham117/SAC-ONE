@@ -276,6 +276,8 @@ function lineDetailOf(it) {
   const out = {};
   if (it?.batchNumber !== undefined) out.batchNumber = cleanBatch(it.batchNumber);
   if (it?.description != null) out.description = String(it.description).replace(/\s+/g, ' ').trim().slice(0, 500);
+  // print this line by its SKU only (name left off the printed bill)
+  if (it?.skuOnly !== undefined && it?.skuOnly !== null) out.skuOnly = it.skuOnly === true || it.skuOnly === 1 || it.skuOnly === 'true';
   if (it?.costAmount !== undefined && it?.costAmount !== '') {
     if (it.costAmount === null) out.costAmount = null;
     else {
@@ -985,6 +987,7 @@ export class PosService {
             ...withSerials,
             batchNumber: it.batchNumber !== undefined ? it.batchNumber : prev?.batchNumber ?? undefined,
             description: it.description !== undefined ? it.description : prev?.shortDescription ?? undefined,
+            skuOnly: it.skuOnly !== undefined ? it.skuOnly : prev?.skuOnly ? true : undefined,
             costAmount: it.costAmount !== undefined ? it.costAmount : prev?.costAmount ?? undefined,
           };
         }),

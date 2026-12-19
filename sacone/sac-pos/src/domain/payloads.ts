@@ -45,6 +45,7 @@ export function salePayload(sale: Sale, userId: string) {
       serial_numbers: l.serialNumbers?.length ? l.serialNumbers : undefined,
       batch_number: l.batchNumber || undefined,
       description: l.shortDescription ?? undefined,
+      sku_only: l.skuOnly && l.sku?.trim() ? true : undefined,
       cost_amount: l.costAmount ?? undefined,
     })),
   };

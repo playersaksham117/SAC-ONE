@@ -35,6 +35,9 @@ const dateOnly = (d) => (d ? new Date(d).toLocaleDateString('en-IN') : '');
 
 const METHOD = { cash: 'Cash', upi: 'UPI', bank: 'Card / Bank', card: 'Card', credit: 'Credit (due)' };
 
+/** Name printed for a bill line: its SKU alone when the line was billed "SKU only", else the product name. */
+const lineName = (l) => (l.skuOnly && String(l.sku || '').trim() ? String(l.sku).trim() : l.productName);
+
 function companyAddress(company) {
   return [company?.addressLine1, company?.addressLine2, company?.city, company?.state, company?.postalCode]
     .filter(Boolean).map(esc).join(', ');
@@ -113,9 +116,9 @@ function classicLines(items, interState, startDate = null) {
     const gst = l.gstAmount != null ? Number(l.gstAmount) : r2(Number(l.lineTotal || 0) - taxable);
     const half = r2(gst / 2);
     return {
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, uom: l.unit || '', rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, uom: l.unit || '', rate: l.unitPrice,
       note: startDate ? lineNote(l, startDate) : (l.batchNumber ? `Batch ${l.batchNumber}` : ''),
-      desc: l.shortDescription || '',
+      desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       gross, disc: r2(gross - taxable), taxable, gstRate: Number(l.gstPercentage || 0),
       sgst: interState ? 0 : half, cgst: interState ? 0 : r2(gst - half), igst: interState ? r2(gst) : 0,
     };
@@ -174,8 +177,8 @@ function quickSaleDocument(sale, base) {
     ...base,
     inclusive: true,
     items: items.map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: inclRate(l),
-      note: lineNote(l, sale.createdAt), desc: l.shortDescription || '',
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: inclRate(l),
+      note: lineNote(l, sale.createdAt), desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       discount: inclDisc(l) ? money(inclDisc(l)) : null,
       taxable: null, gstRate: null, amount: l.lineTotal,
     })),
@@ -221,9 +224,9 @@ function gstSaleDocument(sale, customer) {
     partyFallback: 'Walk-in customer',
     sideBox: { label: 'Payment', rows: payments },
     items: (sale.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
       note: lineNote(l, sale.createdAt),
-      desc: l.shortDescription || '',
+      desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       discount: l.discountAmount ? money(l.discountAmount) : null,
       taxable: l.taxableAmount, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
@@ -356,7 +359,7 @@ export function creditNoteDocument(note, customer) {
     partyFallback: 'Walk-in customer',
     sideBox: { label: 'Settlement', rows: settlement },
     items: (note.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice, discount: null,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice, discount: null,
       taxable: l.taxableAmount, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
     totals: [['Taxable value', note.subtotal], ...gstRows(note), ...roundOffRows(note, note.subtotal), ['Credit note value', note.grandTotal, true]],
@@ -421,7 +424,7 @@ export function purchaseDocument(kind, doc, supplier) {
     partyFallback: '—',
     sideBox: side,
     items: (doc.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
       discount: l.discountPercent ? `${l.discountPercent}%` : null,
       taxable: l.taxableAmount ?? null, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
