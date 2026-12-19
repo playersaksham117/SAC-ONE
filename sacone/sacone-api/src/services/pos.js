@@ -661,11 +661,9 @@ export class PosService {
     }
 
     const isAllCash = normalizedPayments.every((p) => p.method !== 'credit');
-    // Quick Bill: walk-in or unregistered (no GSTIN) customer, own number series; a GST invoice all the same (B2C).
+    // Quick Bill: own number series; a GST invoice all the same (B2C). Allowed for a customer with a
+    // GSTIN too: the firm admin can convert it to a GST invoice later (Sales → Invoices → GST invoice).
     const quick = data.series === 'quick' || data.series === 'quick_bill';
-    if (quick && !customer.isWalkIn && String(customer.gstNumber || '').trim()) {
-      throw new AppError(`${customer.name} has a GSTIN: bill them on a GST invoice, not a Quick Bill.`, 400, 'QUICK_BILL_B2B');
-    }
     const docType = quick ? 'quick_bill' : isAllCash && amountCredit <= 0 ? 'cash_invoice' : 'tax_invoice';
     let invoiceNumber = data.invoiceNumber;
     let firmId = company?.id || null;

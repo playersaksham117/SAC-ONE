@@ -156,7 +156,7 @@ export default function Checkout() {
     if (receivedTotal < cashPart - 0.001) drawerErrors.push(`Notes received (${formatMoney(receivedTotal)}) are less than the cash due (${formatMoney(cashPart)})`);
     else if (changeNotes !== changeNeeded) drawerErrors.push(`Change notes add up to ${formatMoney(changeNotes)}; give ${formatMoney(changeNeeded)}`);
   }
-  const blocked = quickB2b || check.errors.length > 0 || drawerErrors.length > 0 || Boolean(poCheck.error)
+  const blocked = check.errors.length > 0 || drawerErrors.length > 0 || Boolean(poCheck.error)
     || Boolean(transportCheck.error) || Boolean(shipCheck.error) || Boolean(isAdmin && billDateError);
 
   const choose = (method: PaymentMethod) => {
@@ -483,7 +483,7 @@ export default function Checkout() {
       <Header title={quickBill ? 'Payment · Quick Bill' : 'Payment'} subtitle={customer ? customer.name : 'Walk-in customer'} onBack={() => goBack()} />
       {quickB2b ? (
         <View style={{ paddingHorizontal: space.lg }}>
-          <Banner tone="danger" title="Quick Bill is for walk-in / unregistered customers" messages={[`${customer?.name} has a GSTIN. Switch to GST Bill on the Sell screen, or remove the customer.`]} />
+          <Banner tone="warning" title="Quick Bill for a registered customer" messages={[`${customer?.name} has a GSTIN. The Quick Bill is a B2C bill (no input credit for them); it can be converted to a GST invoice later in SACONE ERP (Sales → Invoices → GST invoice).`]} />
         </View>
       ) : null}
       {wide ? (

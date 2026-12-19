@@ -110,10 +110,8 @@ export function completeSale(
   }
   const dated = billTimestamp(billDate);
   if (dated.error) throw new ValidationError({ errors: [{ field: 'billDate', message: dated.error }], warnings: [] });
+  // Quick Bill is allowed for a customer with a GSTIN too; the ERP can convert it to a GST invoice later.
   const quick = cart.series === 'quick';
-  if (quick && customer?.gstin) {
-    throw new ValidationError({ errors: [{ field: 'series', message: `${customer.name} has a GSTIN: bill them on a GST invoice, not a Quick Bill.` }], warnings: [] });
-  }
   const amountDue = round2(payments.filter((p) => p.method === 'credit').reduce((s, p) => s + p.amount, 0));
   // Change is worked out against the cash the customer hands over (not the exchange credit).
   const cashPaid = round2(customerPayments.filter((p) => p.method === 'cash').reduce((s, p) => s + p.amount, 0));
