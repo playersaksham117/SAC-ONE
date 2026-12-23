@@ -153,3 +153,34 @@ export function downloadBlob(blob: Blob, fileName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+let lastPdf: { html: string; size: string; blob: Blob } | null = null;
+
+/** renderPdf, keeping the last one: sharing the same bill again (or by mail after WhatsApp) is instant. */
+export async function renderPdfOnce(html: string, size = 'A4'): Promise<Blob> {
+  if (lastPdf?.html === html && lastPdf.size === size) return lastPdf.blob;
+  const blob = await renderPdf(html, size);
+  lastPdf = { html, size, blob };
+  return blob;
+}
+
+/** Can this browser hand a PDF to the computer's share window? Needs https or localhost. */
+export function canShareFiles(): boolean {
+  try {
+    return Boolean(navigator.canShare?.({ files: [new File([new Blob(['%PDF'])], 'x.pdf', { type: 'application/pdf' })] }));
+  } catch {
+    return false;
+  }
+}
+
+/** The computer's / phone's share window with the PDF attached. 'again' = press once more (the PDF took too long). */
+export async function shareFile(blob: Blob, fileName: string, { title, text }: { title?: string; text?: string } = {}): Promise<'shared' | 'cancelled' | 'again'> {
+  try {
+    await navigator.share({ files: [new File([blob], fileName, { type: 'application/pdf' })], title, text });
+    return 'shared';
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return 'cancelled';
+    // too long after the press, or the page is not allowed to share
+    if ((e as Error).name === 'NotAllowedError') return 'again';
+    throw e;
+  }
+}

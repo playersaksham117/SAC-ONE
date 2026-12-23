@@ -4,6 +4,9 @@ import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
 import { sync, type DeliveryChallan } from '../../api/sacone';
 import { formatMoney, formatQty } from '../../domain/money';
+import { challanWhatsAppText, documentMail, shareFileName, WEB_TEXT_MAX_LINES } from '../../domain/share';
+import { normalizePhone } from '../../domain/validation';
+import { useCatalog } from '../../store/catalog';
 import { goBack } from '../../lib/nav';
 import { CHALLAN_STATUS } from '../../domain/challan';
 import { challanHtml, PDF_SIZES, PRINT_SIZES, printBill, savePdf, shareChallan, type PaperSize, type PdfSize } from '../../lib/receipt';
@@ -11,6 +14,7 @@ import { usePref } from '../../lib/usePref';
 import { deviceConfig, useDevice } from '../../store/device';
 import { useCan, useSession } from '../../store/session';
 import { confirm, notify } from '../../ui/dialogs';
+import { WebShareButtons } from '../../ui/WebShareButtons';
 import { Badge, Banner, Button, Card, Chip, Divider, Empty, Field, Header, KeyValue, Row, Screen, SectionTitle, Segmented, colors, font, space } from '../../ui/components';
 
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -24,6 +28,7 @@ export default function ChallanDetail() {
   const [error, setError] = useState<string | null>(null);
   const [printSize, setPrintSize] = usePref<PaperSize>('sacpos.printSize', '80mm', PRINT_SIZES.map((p) => p.value));
   const [pdfSize, setPdfSize] = usePref<PdfSize>('sacpos.pdfSize', 'A4', PDF_SIZES.map((p) => p.value));
+  const email = useCatalog((s) => (ch?.customerId ? s.customers[ch.customerId]?.email : null));
   const [invoiceNo, setInvoiceNo] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -85,6 +90,14 @@ export default function ChallanDetail() {
           <Text style={{ color: colors.textMuted, fontSize: font.xs, fontWeight: '700', marginBottom: 6 }}>PDF</Text>
           <Segmented value={pdfSize} options={PDF_SIZES} onChange={setPdfSize} />
           <Button title="Share challan" icon="share-social-outline" style={{ marginTop: space.sm }} onPress={() => run(() => shareChallan(html(pdfSize), pdfSize, ch))} />
+          <WebShareButtons
+            html={() => html(pdfSize)}
+            size={pdfSize}
+            fileName={shareFileName(ch.challanNumber, 'Challan')}
+            text={challanWhatsAppText(ch, company?.businessName, WEB_TEXT_MAX_LINES)}
+            mobile={normalizePhone(ch.partyPhone)}
+            mail={documentMail({ label: 'Delivery challan', number: ch.challanNumber, date: ch.challanDate, amount: ch.totalValue, amountLabel: 'Value of goods', customerName: ch.partyName, to: email, shopName: company?.businessName })}
+          />
           <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(async () => { const where = await savePdf(html(pdfSize), pdfSize, ch.challanNumber, 'Challan'); if (where) notify('PDF saved', where); })} />
         </Card>
 

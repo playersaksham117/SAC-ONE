@@ -1,9 +1,11 @@
-import { withBuyerAddress } from '../../store/catalog';
+import { useCatalog, withBuyerAddress } from '../../store/catalog';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { formatMoney, formatQty } from '../../domain/money';
+import { documentMail, invoiceWhatsAppText, shareFileName, WEB_TEXT_MAX_LINES } from '../../domain/share';
+import { normalizePhone } from '../../domain/validation';
 import { billHtml, LAYOUTS, PDF_SIZES, PRINT_SIZES, printBill, quotationForPrint, savePdf, shareInvoice, type Layout, type PaperSize, type PdfSize } from '../../lib/receipt';
 import { usePref } from '../../lib/usePref';
 import { useCart } from '../../store/cart';
@@ -11,6 +13,7 @@ import { useDevice } from '../../store/device';
 import { useLedger } from '../../store/ledger';
 import { useCan, useSession } from '../../store/session';
 import { confirm, notify } from '../../ui/dialogs';
+import { WebShareButtons } from '../../ui/WebShareButtons';
 import { DocSyncBadge } from '../../ui/SyncBadge';
 import { Banner, Button, Card, Chip, Divider, Empty, Header, KeyValue, Row, Screen, SectionTitle, Segmented, colors, font, space } from '../../ui/components';
 import { goBack } from '../../lib/nav';
@@ -26,6 +29,7 @@ export default function QuotationDetail() {
   const [pdfSize, setPdfSize] = usePref<PdfSize>('sacpos.pdfSize', 'A4', PDF_SIZES.map((p) => p.value));
   const [layout, setLayout] = usePref<Layout>('sacpos.invoiceLayout', invoiceSettings?.layout ?? 'classic', LAYOUTS.map((l) => l.value));
   const [sharing, setSharing] = useState(false);
+  const email = useCatalog((s) => (quote?.customer ? s.customers[quote.customer.id]?.email : null));
 
   if (!quote) {
     return (
@@ -39,6 +43,7 @@ export default function QuotationDetail() {
   const doc = quotationForPrint(quote);
   const t = quote.totals;
   const number = quote.serverNumber ?? quote.number;
+  const shopName = info?.settings?.labels?.businessName || info?.company?.businessName;
   const expired = new Date(`${quote.validUntil}T23:59:59`).getTime() < Date.now();
   const html = (size: PaperSize) => billHtml(withBuyerAddress(doc), info?.company, info?.device.code, size, { layout, invoice: invoiceSettings ?? {} });
   const run = async (fn: () => Promise<unknown>) => {
@@ -81,6 +86,14 @@ export default function QuotationDetail() {
           <Text style={{ color: colors.textMuted, fontSize: font.xs, fontWeight: '700', marginBottom: 6 }}>PDF</Text>
           <Segmented value={pdfSize} options={PDF_SIZES} onChange={setPdfSize} />
           <Button title="Share quotation" icon="share-social-outline" style={{ marginTop: space.sm }} loading={sharing} onPress={share} />
+          <WebShareButtons
+            html={() => html(pdfSize)}
+            size={pdfSize}
+            fileName={shareFileName(number, 'Quotation')}
+            text={invoiceWhatsAppText({ number, createdAt: quote.createdAt, customer: quote.customer, totals: t }, shopName, { label: 'Quotation', maxLines: WEB_TEXT_MAX_LINES })}
+            mobile={normalizePhone(quote.customer?.phone)}
+            mail={documentMail({ label: 'Quotation', number, date: quote.createdAt, amount: t.grandTotal, customerName: quote.customer?.name, to: email, shopName })}
+          />
           <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(async () => { const where = await savePdf(html(pdfSize), pdfSize, number, 'Quotation'); if (where) notify('PDF saved', where); })} />
         </Card>
 

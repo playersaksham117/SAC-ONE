@@ -7,6 +7,7 @@ import { Platform, Share } from 'react-native';
 import { NativeDocumentShare } from '../../modules/document-share';
 import { isExpiredShareFile } from '../domain/share';
 import { printDocument } from '../lib/printDocument';
+import { canShareFiles, renderPdfOnce, shareFile } from '../lib/webPdf';
 
 /**
  * DocumentShareService: turns an already-rendered document into a temporary PDF in
@@ -130,11 +131,21 @@ export async function sharePdf(fileUri: string, { message, title }: ShareOptions
   return { messageCopied };
 }
 
-/** Render + share in one step. On web (no local files) this falls back to the browser print / Save as PDF dialog. */
+/**
+ * Render + share in one step. Web: the computer's share window with the PDF attached where the
+ * browser has one (https or localhost), otherwise the browser print / Save as PDF dialog.
+ */
 export async function shareDocument(
   html: string, page: PdfPage, fileName: string, options: ShareOptions = {},
 ): Promise<ShareResult> {
   if (Platform.OS === 'web') {
+    if (canShareFiles()) {
+      const pdf = await renderPdfOnce(html, page.width < 500 ? 'A5' : 'A4');
+      if (await shareFile(pdf, fileName, { title: options.title, text: options.message }) === 'again') {
+        throw new Error('The PDF is ready. Press Share once more. If this keeps coming, use the WhatsApp or Gmail button.');
+      }
+      return { messageCopied: false };
+    }
     await printDocument({ html, width: page.width, height: page.height, margins: page.margins });
     return { messageCopied: false };
   }

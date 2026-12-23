@@ -54,7 +54,7 @@ export default function PosBillingPage() {
           src={url}
           title="SAC-POS web"
           className="w-full flex-1 border-0 bg-white"
-          allow="camera; clipboard-read; clipboard-write; fullscreen"
+          allow="camera; clipboard-read; clipboard-write; fullscreen; web-share"
         />
       ) : (
         <div className="mt-12 text-center text-sm text-slate-500">Loading SAC-POS…</div>
