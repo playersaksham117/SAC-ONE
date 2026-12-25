@@ -132,6 +132,7 @@ export function calculateCartTotals(rawItems, invoiceDiscount = 0, { companyStat
       productName: line.productName,
       sku: line.sku,
       hsnCode: line.hsnCode,
+      unitAbbreviation: line.unitAbbreviation ?? null,
       quantity: line.quantity,
       unitPrice: line.unitPrice,
       discountAmount: line.discountAmount,

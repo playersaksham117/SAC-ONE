@@ -135,8 +135,13 @@ export class QuotationRepository {
   }
 
   listItems(quotationId) {
+    // Older quotations were saved without a unit: show the product's own.
     return getDatabase().prepare(`
-      SELECT * FROM pos_quotation_items WHERE quotation_id = ? ORDER BY sort_order ASC, product_name ASC
+      SELECT i.*, COALESCE(NULLIF(i.unit_abbreviation, ''), u.abbreviation, u.name) AS unit_abbreviation
+      FROM pos_quotation_items i
+      LEFT JOIN products p ON p.id = i.product_id
+      LEFT JOIN units u ON u.id = p.unit_id
+      WHERE i.quotation_id = ? ORDER BY i.sort_order ASC, i.product_name ASC
     `).all(quotationId).map(mapItem);
   }
 
