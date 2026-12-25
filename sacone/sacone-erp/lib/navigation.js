@@ -117,7 +117,7 @@ export const ERP_MODULES = [
     label: 'Attendance',
     tabLabel: 'Attendance',
     groupOf: 'employees',
-    description: 'Check in / out, daily register and monthly summary',
+    description: 'My attendance, daily register and monthly summary',
     href: '/business/attendance',
     permission: 'attendance.self.view',
     permissions: ['attendance.self.view', 'attendance.register.view', 'attendance.reports.view'],

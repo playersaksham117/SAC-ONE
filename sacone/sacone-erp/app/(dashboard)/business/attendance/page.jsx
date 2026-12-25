@@ -16,11 +16,10 @@ const announce = () => window.dispatchEvent(new Event('attendance-changed'));
 
 /* ───────────── My attendance ───────────── */
 
-function MyAttendance({ canPunch }) {
+function MyAttendance() {
   const [month, setMonth] = useState(istMonth());
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const worked = useWorkedMinutes(data?.today);
 
   const load = useCallback(async () => {
@@ -31,12 +30,6 @@ function MyAttendance({ canPunch }) {
     window.addEventListener('attendance-changed', load);
     return () => window.removeEventListener('attendance-changed', load);
   }, [load]);
-
-  const punch = async (action) => {
-    setBusy(true);
-    setError('');
-    try { await apiRequest(`/api/attendance/${action}`, { method: 'POST' }); announce(); } catch (err) { setError(err.message); } finally { setBusy(false); }
-  };
 
   if (!data) return error ? <Alert message={error} /> : <LoadingState />;
   const t = data.today;
@@ -60,13 +53,7 @@ function MyAttendance({ canPunch }) {
           </div>
           {t?.late && <div className="mt-3 text-xs font-medium text-amber-700">Late arrival (office opens {time12(data.settings.startTime)})</div>}
           {t && !t.checkIn && <div className="mt-3"><StatusChip status={t.status} /></div>}
-          {canPunch && (
-            <div className="mt-5">
-              {!t?.checkIn && <button type="button" disabled={busy} onClick={() => punch('check-in')} className="w-full rounded-xl bg-emerald-600 py-3 text-base font-semibold text-white shadow hover:bg-emerald-700">Check in</button>}
-              {t?.checkIn && !t.checkOut && <button type="button" disabled={busy} onClick={() => punch('check-out')} className="w-full rounded-xl bg-slate-900 py-3 text-base font-semibold text-white shadow hover:bg-slate-800">Check out</button>}
-              {t?.checkOut && <div className="rounded-xl bg-emerald-50 py-3 text-sm font-medium text-emerald-800">✓ Day complete · <StatusChip status={t.status} /></div>}
-            </div>
-          )}
+          {t?.checkOut && <div className="mt-5 rounded-xl bg-emerald-50 py-3 text-sm font-medium text-emerald-800">✓ Day complete · <StatusChip status={t.status} /></div>}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center text-sm">
           {[['Present', data.totals.present], ['Half days', data.totals.half_day], ['Leave', data.totals.leave], ['Absent', data.totals.absent], ['Late', data.totals.late], ['Hours', hours(data.totals.minutes)]].map(([label, value]) => (
@@ -343,9 +330,9 @@ export default function AttendancePage() {
   if (!tabs.length) return <Alert message="You do not have access to attendance." />;
   return (
     <>
-      <PageHeader title="Attendance" description="Staff check in and out from the ERP or SAC-POS; managers mark the daily register and see the monthly summary. Staff are the users in User Management." />
+      <PageHeader title="Attendance" description="Staff check in and out from SAC-POS or the SACONE Staff app; managers mark the daily register and see the monthly summary. Staff are the users in User Management." />
       <div className="mb-5"><ModuleTabs active={tab} onChange={setTab} tabs={tabs} /></div>
-      {tab === 'me' && <MyAttendance canPunch={checkPermission('attendance.self.create')} />}
+      {tab === 'me' && <MyAttendance />}
       {tab === 'register' && <Register canEdit={checkPermission('attendance.register.edit')} />}
       {tab === 'summary' && <Summary />}
       {tab === 'settings' && <AttendanceSettings canEdit={checkPermission('attendance.register.edit')} />}

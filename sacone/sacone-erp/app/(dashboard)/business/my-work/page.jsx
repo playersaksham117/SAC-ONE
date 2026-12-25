@@ -92,7 +92,7 @@ function Attendance() {
             <div key={label} className="rounded-xl bg-white p-2 ring-1 ring-slate-200"><div className="text-xs text-slate-500">{label}</div><div className="font-semibold">{value}</div></div>
           ))}
         </div>
-        <p className="text-xs text-slate-500">Check in and out with the button at the top of the ERP, from SAC-POS, or from the SACONE Staff app. <Link href="/business/attendance" className="font-medium text-brand-600">Open Attendance</Link></p>
+        <p className="text-xs text-slate-500">Check in and out from SAC-POS or the SACONE Staff app. <Link href="/business/attendance" className="font-medium text-brand-600">Open Attendance</Link></p>
       </div>
     </div>
   );
