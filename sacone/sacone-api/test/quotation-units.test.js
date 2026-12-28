@@ -81,3 +81,35 @@ test('a quotation line prints the product unit, not pieces', async () => {
   db.prepare('UPDATE pos_quotation_items SET unit_abbreviation = NULL WHERE quotation_id = ?').run(quote.id);
   assert.equal((await must('GET', `/api/pos/quotations/${quote.id}`)).items[0].unitAbbreviation, 'MTRST');
 });
+
+test('terms: typed ones are kept, else the firm\'s usual quotation terms; phone marks stay off prints', async () => {
+  const { customerNotes } = await import('../src/repositories/sqlite/quotations.js');
+  assert.equal(customerNotes('From SALES TRIZON 1 (POSTR-Q1-0012)'), null);
+  assert.equal(customerNotes('Delivery Friday · From COUNTER SAC (POS1-Q1-0001)'), 'Delivery Friday');
+  assert.equal(customerNotes('From Monday (by hand)'), 'From Monday (by hand)');
+
+  const productId = getDatabase().prepare("SELECT id FROM products WHERE sku = 'CABLE-M'").get().id;
+  const items = [{ productId, quantity: 1, unitPrice: 35 }];
+  assert.match((await must('POST', '/api/pos/quotations', { items })).termsConditions, /not a tax invoice/);
+  await must('PUT', '/api/settings/quotation.terms', { value: '50% advance\nBalance on delivery' });
+  assert.equal((await must('GET', '/api/settings/invoice')).quotationTerms, '50% advance\nBalance on delivery');
+  const usual = await must('POST', '/api/pos/quotations', { items, notes: 'Site visit extra' });
+  assert.equal(usual.termsConditions, '50% advance\nBalance on delivery');
+  assert.equal(usual.customerNotes, 'Site visit extra');
+  const own = await must('POST', '/api/pos/quotations', { items, termsConditions: 'Full advance' });
+  assert.equal(own.termsConditions, 'Full advance');
+  const edited = await must('PUT', `/api/pos/quotations/${own.id}`, { items, notes: 'New note', termsConditions: 'Net 15 days' });
+  assert.equal(edited.termsConditions, 'Net 15 days');
+  assert.equal(edited.notes, 'New note');
+
+  // an edit in the ERP changes the customer's note only; the terminal mark stays on record
+  const mark = 'From COUNTER SAC (POS1-Q1-0001)';
+  const phone = await must('POST', '/api/pos/quotations', { items, notes: `Old · ${mark}` });
+  assert.equal(phone.customerNotes, 'Old');
+  const changed = await must('PUT', `/api/pos/quotations/${phone.id}`, { items, notes: 'Changed' });
+  assert.equal(changed.notes, `Changed · ${mark}`);
+  assert.equal(changed.customerNotes, 'Changed');
+  const cleared = await must('PUT', `/api/pos/quotations/${phone.id}`, { items, notes: '' });
+  assert.equal(cleared.notes, mark);
+  assert.equal(cleared.customerNotes, null);
+});

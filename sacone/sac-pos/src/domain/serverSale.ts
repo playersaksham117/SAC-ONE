@@ -35,6 +35,7 @@ export interface ServerQuotation {
   status: string;
   preparedBy: string | null;
   notes: string | null;
+  terms?: string | null;
   customer: { id: string | null; name: string; phone: string | null; gstin: string | null; gstStateCode: string | null; address?: string | null; city?: string | null; state?: string | null } | null;
   customerPo: { number: string; date: string | null } | null;
   items: Omit<ServerSale['items'][number], 'quantityReturned' | 'serialNumbers'>[];
@@ -130,6 +131,7 @@ export function erpQuotation(q: ServerQuotation): Quotation {
     totals: asSale.totals,
     validUntil: (q.validUntil || (q.date || q.createdAt)).slice(0, 10),
     notes: q.notes,
+    terms: q.terms ?? null,
     status: q.status === 'converted' ? 'converted' : 'open',
     sync: 'synced', serverId: q.id, serverNumber: q.number,
     origin: 'erp', erpStatus: q.status, customerPo: q.customerPo,
@@ -147,6 +149,7 @@ export function withServerQuotation(local: Quotation, erp: Quotation): Quotation
     totals: erp.totals,
     validUntil: erp.validUntil,
     notes: erp.notes,
+    terms: erp.terms ?? null,
     customerPo: erp.customerPo,
     erpStatus: erp.erpStatus,
     serverNumber: erp.serverNumber ?? local.serverNumber,

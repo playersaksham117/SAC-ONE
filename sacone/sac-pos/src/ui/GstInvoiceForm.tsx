@@ -12,6 +12,7 @@ import { amountInWords } from '../lib/receipt';
 import { useCartTotals } from '../lib/useCartTotals';
 import { holdCurrentBill, saveQuotation } from '../services/pos';
 import { lineKey, useCart } from '../store/cart';
+import { QuotationTextFields } from './QuotationTextFields';
 import { SkuPill } from './SkuPill';
 import { nextTap, usePrefs, type TapTrack } from '../store/prefs';
 import { findByCode, searchProducts, useCatalog } from '../store/catalog';
@@ -444,7 +445,8 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
 
         {/* Notes */}
         <Card style={{ padding: space.md }}>
-          <Text style={head}>Notes / terms (printed on the {quoting ? 'quotation' : 'invoice'})</Text>
+          {quoting ? <QuotationTextFields /> : <>
+          <Text style={head}>Notes / terms (printed on the invoice)</Text>
           <TextInput
             value={notes}
             onChangeText={setNotes}
@@ -455,6 +457,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             style={{ marginTop: space.xs, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: space.sm, minHeight: 56, color: colors.text }}
             testID="inv-notes"
           />
+          </>}
         </Card>
 
         {/* Narrow: the summary under the items */}

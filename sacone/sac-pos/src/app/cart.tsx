@@ -14,6 +14,7 @@ import { useCan } from '../store/session';
 import { confirm, notify } from '../ui/dialogs';
 import { parseSerials } from '../domain/serials';
 import { BatchInput } from '../ui/BatchInput';
+import { QuotationTextFields } from '../ui/QuotationTextFields';
 import { SkuPill } from '../ui/SkuPill';
 import {
   Badge, Banner, Button, Card, Chip, Divider, Empty, Header, IconButton, KeyValue, Row, Screen, SectionTitle, Stepper,
@@ -417,6 +418,12 @@ function CartView({ embedded = false }: { embedded?: boolean }) {
             </>
           )}
         </Card>
+        {quoting ? (
+          <>
+            <SectionTitle>Notes and terms</SectionTitle>
+            <Card><QuotationTextFields /></Card>
+          </>
+        ) : null}
       </View>
   );
 

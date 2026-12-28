@@ -13,6 +13,12 @@ const TERMS_PLACEHOLDER = [
   'E.&O.E.',
 ].join('\n');
 
+const QUOTE_TERMS_PLACEHOLDER = [
+  'Payment: 50% advance, balance on delivery.',
+  'Prices are valid until the date shown above.',
+  'Installation and extra material are charged separately.',
+].join('\n');
+
 /** Settings → General: inventory, invoice printing, signature & stamp, labels. */
 export default function GeneralSettings() {
   const [settings, setSettings] = useState([]);
@@ -37,6 +43,7 @@ export default function GeneralSettings() {
         'invoice.copy_label': value('invoice.copy_label', 'ORIGINAL FOR RECIPIENT'),
         'invoice.bank_details': value('invoice.bank_details'),
         'invoice.terms': value('invoice.terms'),
+        'quotation.terms': value('quotation.terms'),
         'invoice.declaration': value('invoice.declaration'),
         'invoice.upi_qr_print': String(value('invoice.upi_qr_print', 'true')) !== 'false' ? 'true' : 'false',
         'pos.upi_qr_screen': String(value('pos.upi_qr_screen', 'true')) !== 'false' ? 'true' : 'false',
@@ -186,6 +193,14 @@ export default function GeneralSettings() {
               placeholder={TERMS_PLACEHOLDER}
               {...field('invoice.terms')}
             />
+          </label>
+          <label className="block text-sm"><span className="label">Quotation terms &amp; conditions (one per line)</span>
+            <textarea
+              className="input-field min-h-[110px]"
+              placeholder={QUOTE_TERMS_PLACEHOLDER}
+              {...field('quotation.terms')}
+            />
+            <span className="mt-1 block text-xs text-slate-500">Filled in on every new quotation (ERP and SAC-POS), where it can be changed for that customer. Blank = the invoice terms above.</span>
           </label>
           <label className="block text-sm"><span className="label">Declaration</span>
             <input className="input-field" {...field('invoice.declaration')} />

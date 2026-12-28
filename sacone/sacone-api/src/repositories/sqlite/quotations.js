@@ -1,6 +1,18 @@
 import { getDatabase } from '../../database/connection.js';
 import { generateId, nowIso } from '../../core/utils.js';
 
+/** Notes as the customer sees them: without the "From <terminal> (POS1-Q1-0001)" mark a phone quotation carries. */
+const PHONE_MARK = /(?:^|\s*·\s*)(From [^·]*\([^()]*-Q[^()]*\))\s*$/;
+export function customerNotes(notes) {
+  return String(notes || '').replace(PHONE_MARK, '').trim() || null;
+}
+
+/** New notes for a saved quotation, keeping the terminal mark it already carries. */
+export function notesKeepingMark(notes, previous) {
+  const mark = String(previous || '').match(PHONE_MARK)?.[1];
+  return [customerNotes(notes), mark].filter(Boolean).join(' · ') || null;
+}
+
 function mapQuotation(row) {
   if (!row) return null;
   return {
@@ -24,6 +36,7 @@ function mapQuotation(row) {
     gstAmount: Number(row.gst_amount || 0),
     grandTotal: Number(row.grand_total || 0),
     notes: row.notes,
+    customerNotes: customerNotes(row.notes),
     termsConditions: row.terms_conditions,
     customerPoNumber: row.customer_po_number || null,
     customerPoDate: row.customer_po_date || null,
@@ -313,7 +326,7 @@ export class QuotationRepository {
         header.igstAmount,
         header.gstAmount,
         header.grandTotal,
-        header.notes ?? existing.notes,
+        header.notes !== undefined ? header.notes : existing.notes,
         header.termsConditions ?? existing.termsConditions,
         snap.name,
         snap.businessName,

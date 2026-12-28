@@ -250,7 +250,7 @@ async function loadQuotation(id) {
     apiRequest('/api/company').catch(() => null),
     apiRequest('/api/settings/invoice').catch(() => ({})),
   ]);
-  const model = quotationDocument(quote);
+  const model = quotationDocument(quote, invoice);
   return {
     summary: [
       ['Quotation', quote.quotationNumber],

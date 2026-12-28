@@ -149,6 +149,12 @@ export function completeSale(
   return sale;
 }
 
+/** The firm's usual quotation terms (ERP → Settings → Invoice printing). */
+export const quotationTermsDefault = () => {
+  const inv = useDevice.getState().info?.settings.invoice;
+  return inv?.quotationTerms || inv?.terms || '';
+};
+
 /** Save the cart as a quotation (no payment, no stock); it syncs to SACONE quotations. */
 export function saveQuotation({ validDays = 15 }: { validDays?: number } = {}): Quotation {
   const user = requireUser('quote');
@@ -166,7 +172,8 @@ export function saveQuotation({ validDays = 15 }: { validDays?: number } = {}): 
     customer: customer ? { id: customer.id, name: customer.name, phone: customer.phone, gstin: customer.gstin, gstStateCode: customer.gstStateCode, address: customer.address ?? null, city: customer.city ?? null, state: customer.state ?? null } : null,
     totals,
     validUntil: `${valid.getFullYear()}-${String(valid.getMonth() + 1).padStart(2, '0')}-${String(valid.getDate()).padStart(2, '0')}`,
-    notes: cart.notes || null,
+    notes: cart.notes.trim() || null,
+    terms: (cart.terms ?? quotationTermsDefault()).trim() || null,
     status: 'open',
     sync: 'pending',
   };

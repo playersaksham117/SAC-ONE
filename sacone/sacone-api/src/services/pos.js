@@ -240,6 +240,13 @@ export function labelPrintSettings() {
   };
 }
 
+/** Terms printed on a quotation that has none of its own (Settings → Invoice printing), one per line. */
+export function defaultQuotationTerms() {
+  const value = (key) => String(settingsRepo.get(key)?.value || '').trim();
+  return value('quotation.terms') || value('invoice.terms')
+    || 'Prices are valid until the date shown above.\nThis is a quotation, not a tax invoice.';
+}
+
 export function invoicePrintSettings({ withImage = true } = {}) {
   const get = (key, fallback = '') => {
     const value = settingsRepo.get(key)?.value;
@@ -258,6 +265,7 @@ export function invoicePrintSettings({ withImage = true } = {}) {
     printUpiQr: settingsRepo.getBoolean('invoice.upi_qr_print', true),
     posUpiQr: settingsRepo.getBoolean('pos.upi_qr_screen', true),
     terms: get('invoice.terms'),
+    quotationTerms: defaultQuotationTerms(),
     declaration: get('invoice.declaration', 'Certified that the particulars given above are true and correct.'),
     signStamp: signStampForPrint({ withImage }),
   };

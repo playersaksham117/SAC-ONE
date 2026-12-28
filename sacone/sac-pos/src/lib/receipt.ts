@@ -55,11 +55,28 @@ const validRow = (sale: Sale, cls = '') => (isQuote(sale) && sale.validUntil
 const dueOf = (sale: Sale) => (!isQuote(sale) && sale.amountDue > 0.009 && sale.dueDate ? formatPoDate(sale.dueDate) : '');
 const dueRow = (sale: Sale, cls = '') => (dueOf(sale) ? `<tr><td${cls}>Due date</td><td class="b r">${esc(dueOf(sale))}</td></tr>` : '');
 
+/** Terms to print: a quotation's own, else the firm's usual quotation terms; a bill's invoice terms. */
+const termsFor = (sale: Sale, invoice: InvoiceSettings) => (isQuote(sale) ? sale.terms || invoice.quotationTerms || invoice.terms : invoice.terms) || '';
+/** Terms typed one per line, without a number typed in front (the print numbers them). */
+const termLines = (text: string) => text.split(/\r?\n/).map((x) => x.trim().replace(/^\d{1,2}[.)]\s+/, '')).filter(Boolean);
+
+/** Notes and numbered terms & conditions (quotations, Modern layout). */
+function notesTermsHtml(sale: Sale, invoice: InvoiceSettings): string {
+  if (!isQuote(sale)) return '';
+  const list = termLines(termsFor(sale, invoice));
+  const text = String(sale.notes || '').trim();
+  if (!text && !list.length) return '';
+  return `<div class="nt">
+    ${text ? `<div class="box"><div class="label">Notes</div><div class="pre">${esc(text)}</div></div>` : ''}
+    ${list.length ? `<div class="box"><div class="label">Terms &amp; conditions</div>${list.map((x, i) => `<div class="term"><span>${i + 1}.</span><span>${esc(x)}</span></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+
 /** A phone quotation shaped like a bill, so every layout can print it (no payments, no pay QR). */
 export function quotationForPrint(q: Quotation): Sale {
   return {
     id: q.id, number: q.number, createdAt: q.createdAt, userId: q.userId, userName: q.userName, customer: q.customer,
-    totals: q.totals, payments: [], amountPaid: 0, amountDue: 0, notes: q.notes, returned: {},
+    totals: q.totals, payments: [], amountPaid: 0, amountDue: 0, notes: q.notes, terms: q.terms, returned: {},
     serverNumber: q.serverNumber, sync: q.sync, docKind: 'quotation', validUntil: q.validUntil,
   } as Sale;
 }
@@ -167,6 +184,8 @@ function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   ${isQuote(sale) ? '' : `<table>${paymentRows(sale)}</table>`}
   ${bankerLines(invoice.bank, invoice.bankDetails).length && upiQr(sale, company, invoice, 10) ? `<hr><div class="c muted">${bankerLines(invoice.bank, invoice.bankDetails).map(esc).join('<br>')}</div>` : ''}
   ${upiQr(sale, company, invoice, size === '58mm' ? 110 : 140)}
+  ${isQuote(sale) && String(sale.notes || '').trim() ? `<hr><div class="muted"><b>Notes</b><br><span style="white-space:pre-line">${esc(String(sale.notes).trim())}</span></div>` : ''}
+  ${isQuote(sale) && termLines(termsFor(sale, invoice)).length ? `<hr><div class="muted"><b>Terms &amp; conditions</b>${termLines(termsFor(sale, invoice)).map((x, i) => `<div>${i + 1}. ${esc(x)}</div>`).join('')}</div>` : ''}
   <hr><div class="c muted">Thank you! Visit again.</div>
 </body></html>`;
 }
@@ -220,6 +239,8 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
   .foot{margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;page-break-inside:avoid}
   .sign{border-top:1px solid #555;padding-top:4px;min-width:140px;text-align:center}
   .upi{text-align:center;font-size:9px;font-weight:700;margin-top:4px} .upi svg{display:block;margin:0 auto 2px}
+  .nt{display:flex;gap:12px;margin-top:10px;align-items:stretch} .nt .box{flex:1;min-width:0;border:1px solid #ccc;border-radius:4px;padding:6px 8px;overflow-wrap:anywhere;page-break-inside:avoid}
+  .nt .pre{white-space:pre-line} .nt .term{display:flex;gap:5px} .nt .term span:first-child{flex:none}
   .bankbox{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;border:1px solid #ccc;border-radius:4px;padding:6px 8px;page-break-inside:avoid}
 </style></head><body>
   <div class="head">
@@ -275,8 +296,9 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
     <div><div class="label">Our bankers</div>${bankerLines(invoice.bank, invoice.bankDetails).map((l, i) => `<div${i === 0 ? ' class="b"' : ''}>${esc(l)}</div>`).join('')}</div>
     ${upiQr(sale, company, invoice, a5 ? 78 : 96)}
   </div>` : ''}
+  ${notesTermsHtml(sale, invoice)}
   <div class="foot">
-    <div class="muted">Thank you for your business. This is a computer-generated invoice.</div>
+    <div class="muted">${isQuote(sale) ? 'Thank you for your enquiry.' : 'Thank you for your business. This is a computer-generated invoice.'}</div>
     <div class="sign muted">For ${esc(company?.businessName || 'SACONE')}${signStampHtml(invoice, size === 'A5' ? 12 : 16) || '<br><br>'}Authorised signatory</div>
   </div>
 </body></html>`;
@@ -297,6 +319,7 @@ export interface InvoiceSettings {
   copyLabel?: string;
   bankDetails?: string;
   terms?: string;
+  quotationTerms?: string;
   declaration?: string;
   bank?: PayBank | null;
   printUpiQr?: boolean;
@@ -441,7 +464,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
       <td class="r">${l.sgst ? l.gstRate / 2 : ''}</td><td class="r">${blank(l.sgst)}</td>
       <td class="r">${l.cgst ? l.gstRate / 2 : ''}</td><td class="r">${blank(l.cgst)}</td>
       <td class="r">${l.igst ? l.gstRate : ''}</td><td class="r">${n2(l.igst)}</td></tr>`).join('');
-  const terms = String(invoice.terms || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const terms = termLines(termsFor(sale, invoice));
   const subTotal = sum('taxableAmount') + sum('sgst') + sum('cgst') + sum('igst');
   const pad = a5 ? '1px 3px 2px' : '2px 5px 4px';
   // Quick Bill: Sr, goods, HSN, qty, UOM, rate and amount with GST included (no tax columns)
@@ -538,7 +561,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
       <div style="border-bottom:1px solid #000;padding:${pad}"><span class="b">Amount In Words :</span> <span class="b">${esc(amountInWords(t.grandTotal))}</span></div>
       <div style="padding:${pad};flex:1">
         <div class="b">Agent : ${esc(sale.userName || '')}</div>
-        <div class="b u">Note:</div><div>${esc(sale.notes || '')}</div>
+        <div class="b u">Note:</div><div style="white-space:pre-line">${esc(sale.notes || '')}</div>
         ${invoice.declaration ? `<div class="c b" style="margin-top:${a5 ? 2 : 4}px">${esc(invoice.declaration)}</div>` : ''}
       </div>
       <div style="display:flex;border-top:1px solid #000">

@@ -122,6 +122,9 @@ export default function QuotationDetail() {
           <KeyValue label="Taxable" value={formatMoney(t.taxableAmount)} muted />
           <KeyValue label="GST" value={formatMoney(t.gstAmount)} muted />
           <KeyValue label="Total" value={formatMoney(t.grandTotal)} bold />
+          {quote.notes?.trim() || quote.terms?.trim() ? <Divider /> : null}
+          {quote.notes?.trim() ? <Text style={{ color: colors.textMuted, fontSize: font.sm }}><Text style={{ fontWeight: '700' }}>Notes: </Text>{quote.notes.trim()}</Text> : null}
+          {quote.terms?.trim() ? <Text style={{ color: colors.textMuted, fontSize: font.sm, marginTop: 4 }}><Text style={{ fontWeight: '700' }}>Terms & conditions{'\n'}</Text>{quote.terms.trim()}</Text> : null}
         </Card>
 
         <View style={{ gap: space.sm, marginTop: space.lg }}>

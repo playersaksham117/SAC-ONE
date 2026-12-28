@@ -171,7 +171,8 @@ function phoneQuotation(q) {
     validUntil: q.validUntil || null,
     status: q.status,
     preparedBy: q.createdByName || null,
-    notes: q.notes || null,
+    notes: q.customerNotes || null,
+    terms: q.termsConditions || null,
     // the quotation's own Bill To address (edited in the ERP) first, else the customer's
     customer: c && !c.isWalkIn
       ? { id: c.id, name: c.name, phone: c.phone || null, gstin: c.gstNumber || null, gstStateCode: stateCodeOf(c), ...quoteAddress(snap, c) }
@@ -614,6 +615,7 @@ export class PosSyncService {
       quotationDate: date.slice(0, 10),
       validUntil: /^\d{4}-\d{2}-\d{2}$/.test(str(q.valid_until)) ? str(q.valid_until) : undefined,
       status: 'sent',
+      termsConditions: str(q.terms_conditions) || undefined,
       notes: [q.notes, `From ${device.name} (${device.code}-${ref})`].filter(Boolean).join(' · '),
       customerPoNumber: str(q.customer_po_number).slice(0, 60) || undefined,
       customerPoDate: str(q.customer_po_number) && /^\d{4}-\d{2}-\d{2}$/.test(str(q.customer_po_date)) ? str(q.customer_po_date) : undefined,

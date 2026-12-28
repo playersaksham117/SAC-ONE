@@ -154,6 +154,8 @@ export interface Sale extends SyncMeta {
   quotationNo?: string | null;
   /** Print-only: render this document as a quotation (see quotationForPrint). */
   docKind?: 'quotation';
+  /** Print-only: the quotation's own terms & conditions. */
+  terms?: string | null;
   validUntil?: string;
   /** The customer's purchase order (B2B), printed on the bill and synced to SACONE. */
   customerPo?: { number: string; date: string | null } | null;
@@ -182,6 +184,8 @@ export interface Quotation extends SyncMeta {
   totals: CartTotals;
   validUntil: string; // YYYY-MM-DD
   notes?: string | null;
+  /** Terms & conditions, one per line; none = the firm's usual quotation terms. */
+  terms?: string | null;
   status: 'open' | 'converted';
   convertedSaleId?: string | null;
   /** Made in the ERP (or another terminal) and pulled; its ERP status (draft / sent / accepted / converted). */

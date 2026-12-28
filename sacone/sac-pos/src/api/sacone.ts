@@ -88,6 +88,8 @@ export interface PingResult {
     invoicePrefix: string; allowNegativeStock: boolean;
     invoice?: {
       layout?: 'classic' | 'modern'; copyLabel?: string; bankDetails?: string; terms?: string; declaration?: string;
+      /** Usual terms on a quotation (one per line); older servers send none. */
+      quotationTerms?: string;
       /** The terminal's bank (else the firm's default) for "Our Bankers" and the UPI pay QR. */
       bank?: PayBank | null;
       /** Settings → Invoice printing → UPI QR for Quick Bills (null = same as bank). */

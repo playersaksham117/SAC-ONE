@@ -18,6 +18,8 @@ interface CartState {
   customerId: string | null;
   invoiceDiscount: number;
   notes: string;
+  /** Quotation terms typed for this one (null = the firm's usual quotation terms). */
+  terms: string | null;
   exchange: ExchangeCredit | null;
   /** Sale (bill) or quotation: the toggle on the Sell screen. */
   mode: 'sale' | 'quotation';
@@ -41,6 +43,7 @@ interface CartState {
   setCustomer: (id: string | null) => void;
   setInvoiceDiscount: (amount: number) => void;
   setNotes: (notes: string) => void;
+  setTerms: (terms: string | null) => void;
   load: (bill: HeldBill) => void;
   startExchange: (credit: ExchangeCredit, customerId: string | null) => void;
   clear: () => void;
@@ -62,6 +65,7 @@ export const useCart = create<CartState>()(
       customerId: null,
       invoiceDiscount: 0,
       notes: '',
+      terms: null,
       exchange: null,
       mode: 'sale',
       fromQuotation: null,
@@ -153,8 +157,12 @@ export const useCart = create<CartState>()(
         set({ notes });
       },
 
+      setTerms(terms) {
+        set({ terms });
+      },
+
       load(bill) {
-        set({ lines: bill.lines, customerId: bill.customerId, invoiceDiscount: bill.invoiceDiscount, notes: '' });
+        set({ lines: bill.lines, customerId: bill.customerId, invoiceDiscount: bill.invoiceDiscount, notes: '', terms: null });
       },
 
       startExchange(credit, customerId) {
@@ -162,7 +170,7 @@ export const useCart = create<CartState>()(
       },
 
       clear() {
-        set({ lines: [], customerId: null, invoiceDiscount: 0, notes: '', exchange: null, fromQuotation: null });
+        set({ lines: [], customerId: null, invoiceDiscount: 0, notes: '', terms: null, exchange: null, fromQuotation: null });
       },
     }),
     {

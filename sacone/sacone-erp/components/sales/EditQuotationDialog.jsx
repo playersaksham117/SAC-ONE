@@ -49,7 +49,7 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
           invoiceDiscount: q.invoiceDiscount || 0,
           customerPoNumber: q.customerPoNumber || '',
           customerPoDate: q.customerPoDate || '',
-          notes: q.notes || '',
+          notes: (q.customerNotes !== undefined ? q.customerNotes : q.notes) || '',
           termsConditions: q.termsConditions || '',
         });
       } catch (e) {
@@ -192,11 +192,11 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
               <input className="input-field" type="date" disabled={!form.customerPoNumber.trim()} value={form.customerPoDate} onChange={(e) => setForm({ ...form, customerPoDate: e.target.value })} />
             </label>
           </div>
-          <label className="block text-sm"><span className="label">Notes</span>
-            <input className="input-field" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          <label className="block text-sm"><span className="label">Notes (printed on the quotation)</span>
+            <textarea className="input-field" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </label>
-          <label className="block text-sm"><span className="label">Terms &amp; conditions</span>
-            <textarea className="input-field" rows={2} value={form.termsConditions} onChange={(e) => setForm({ ...form, termsConditions: e.target.value })} />
+          <label className="block text-sm"><span className="label">Terms &amp; conditions (one per line; blank = the firm&apos;s usual quotation terms)</span>
+            <textarea className="input-field" rows={4} value={form.termsConditions} onChange={(e) => setForm({ ...form, termsConditions: e.target.value })} />
           </label>
 
           <div className="flex flex-wrap justify-end gap-6 rounded-xl bg-slate-50 px-4 py-3 text-sm">
