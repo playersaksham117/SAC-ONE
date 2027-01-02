@@ -154,14 +154,22 @@ export default function PartiesPage() {
     setDetailTab('summary');
   }, [tab, includeInactive, creditFilter, due, sort, dir]);
 
+  // opening balance, saved with the customer / supplier
+  const [opening, setOpening] = useState({ amount: '', loaded: null, asOfDate: '' });
+
   const openCreate = () => {
     setEditingId(null);
+    setOpening({ amount: '', loaded: null, asOfDate: '' });
     setForm(tab === 'customers' ? { ...EMPTY_CUSTOMER } : { ...EMPTY_SUPPLIER });
     setModalOpen(true);
   };
 
   const openEdit = (row) => {
     setEditingId(row.id);
+    setOpening({ amount: '', loaded: null, asOfDate: '' });
+    apiRequest(`/api/opening-balances/party?type=${tab === 'customers' ? 'customer' : 'supplier'}&id=${encodeURIComponent(row.id)}`)
+      .then((o) => setOpening({ amount: o.amount ? String(o.amount) : '', loaded: Number(o.amount || 0), asOfDate: o.asOfDate || '' }))
+      .catch(() => {});
     if (tab === 'customers') {
       setForm({
         code: row.code || '',
@@ -226,17 +234,22 @@ export default function PartiesPage() {
     setError('');
     try {
       const base = tab === 'customers' ? '/api/customers' : '/api/suppliers';
+      const openingAmount = opening.amount === '' ? 0 : Number(opening.amount);
+      const openingChanged = editingId ? opening.loaded !== null && Math.abs(openingAmount - opening.loaded) > 0.001 : Math.abs(openingAmount) > 0.001;
+      const openingBalance = openingChanged ? { openingBalance: { amount: openingAmount, asOfDate: opening.asOfDate || undefined } } : {};
       const body = tab === 'customers'
         ? {
             ...form,
             creditLimit: form.creditLimit === '' ? 0 : Number(form.creditLimit),
             creditDays: form.creditDays === '' ? null : Number(form.creditDays),
             code: form.code || undefined,
+            ...openingBalance,
           }
         : {
             ...form,
             creditDays: form.creditDays === '' ? null : Number(form.creditDays),
             code: form.code || undefined,
+            ...openingBalance,
           };
 
       if (editingId) {
@@ -275,6 +288,14 @@ export default function PartiesPage() {
     }
   };
 
+  // Ledger tab: Quick Bills auto (left out when the firm also has GST invoices) / show / hide
+  const [qbMode, setQbMode] = useState('');
+  useEffect(() => { setQbMode(''); }, [selected?.id]);
+  useEffect(() => {
+    if (qbMode && detailTab === 'statement') loadDetail('statement');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qbMode]);
+
   const loadDetail = async (kind) => {
     if (!selected) return;
     setDetailTab(kind);
@@ -284,7 +305,7 @@ export default function PartiesPage() {
         if (kind === 'summary') {
           setSummary(await apiRequest(`/api/customers/${selected.id}/summary`));
         } else if (kind === 'statement') {
-          setStatement(await apiRequest(`/api/customers/${selected.id}/statement`));
+          setStatement(await apiRequest(`/api/customers/${selected.id}/statement${qbMode ? `?quickBills=${qbMode}` : ''}`));
         }
       } else {
         if (kind === 'summary') {
@@ -717,6 +738,19 @@ export default function PartiesPage() {
                       ? ` (ledger) · Outstanding ${money(statement.customer?.outstandingBalance)}`
                       : ` (ledger) · Payable ${money(statement.supplier?.outstandingPayable)}`}
                   </div>
+                  {statement.quickBills?.count > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-2 py-1.5 text-xs text-violet-900" data-testid="ledger-quick-bills">
+                      <span>
+                        {statement.quickBills.hidden
+                          ? `${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'} (${money(statement.quickBills.total)}, due ${money(statement.quickBills.due)}) not shown: this firm also bills them on GST invoices.`
+                          : `Includes ${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'}.`}
+                      </span>
+                      <label className="ml-auto flex items-center gap-1 font-semibold">
+                        <input type="checkbox" checked={!statement.quickBills.hidden} onChange={(e) => setQbMode(e.target.checked ? 'show' : 'hide')} />
+                        Show Quick Bills
+                      </label>
+                    </div>
+                  )}
                   <table className="min-w-full text-xs">
                     <thead className="bg-slate-50 text-left uppercase text-slate-500">
                       <tr>
@@ -817,6 +851,18 @@ export default function PartiesPage() {
               </label>
             </>
           )}
+          <div className="sm:col-span-2 grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-2" data-testid="party-opening">
+            <label className="text-sm">
+              <span className="text-xs text-slate-500">Opening balance ₹ {tab === 'customers' ? '(they owe you; minus = advance they paid)' : '(you owe them; minus = advance you paid)'}</span>
+              <input className="input-field mt-1" type="number" step="0.01" placeholder="0" value={opening.amount}
+                onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} data-testid="party-opening-amount" />
+            </label>
+            <label className="text-sm">
+              <span className="text-xs text-slate-500">As of (blank = today)</span>
+              <input className="input-field mt-1" type="date" value={opening.asOfDate || ''} onChange={(e) => setOpening((o) => ({ ...o, asOfDate: e.target.value }))} />
+            </label>
+            <p className="text-xs text-slate-500 sm:col-span-2">Dues from before SACONE. Shows as the first line of the statement, in outstanding and ageing{tab === 'customers' ? ' and SAC-POS dues' : ''}; payments taken on account settle it first. Changing it replaces the amount, never adds twice.</p>
+          </div>
           <textarea className="input-field sm:col-span-2" rows={2} placeholder="Notes" value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
           {editingId && (
             <label className="flex items-center gap-2 text-sm sm:col-span-2">

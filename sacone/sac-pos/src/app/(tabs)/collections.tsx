@@ -4,9 +4,10 @@ import { FlatList, Text, View } from 'react-native';
 import { formatMoney } from '../../domain/money';
 import { useCatalog } from '../../store/catalog';
 import { useLedger } from '../../store/ledger';
+import { useCustomersAgeing } from '../../store/ageing';
 import { useCan } from '../../store/session';
 import { DocSyncBadge } from '../../ui/SyncBadge';
-import { Card, Empty, Header, Row, Screen, SearchBar, SectionTitle, colors, font, space } from '../../ui/components';
+import { Card, Chip, Empty, Header, Row, Screen, SearchBar, SectionTitle, colors, font, space } from '../../ui/components';
 
 const time = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -16,13 +17,16 @@ export default function Collections() {
   const customers = useCatalog((s) => s.customers);
   const payments = useLedger((s) => s.payments);
   const [q, setQ] = useState('');
+  const [show, setShow] = useState<'' | 'overdue' | '90'>('');
+  const dues = useCustomersAgeing();
   const query = q.trim().toLowerCase();
 
   const due = useMemo(() => Object.values(customers)
     .filter((c) => c.isActive && c.outstanding > 0.009)
     .filter((c) => !query || c.name.toLowerCase().includes(query) || (c.phone ?? '').includes(query) || (c.code ?? '').toLowerCase().includes(query))
-    .sort((a, b) => b.outstanding - a.outstanding)
-    .slice(0, 50), [customers, query]);
+    .filter((c) => !show || !dues || ((dues[c.id]?.overdue ?? 0) > 0.009 && (show === 'overdue' || (dues[c.id]?.oldestDaysOverdue ?? 0) > 90)))
+    .sort((a, b) => (show && dues ? (dues[b.id]?.oldestDaysOverdue ?? 0) - (dues[a.id]?.oldestDaysOverdue ?? 0) : b.outstanding - a.outstanding))
+    .slice(0, 50), [customers, query, show, dues]);
   const totalDue = useMemo(() => Object.values(customers).reduce((s, c) => s + (c.isActive && c.outstanding > 0 ? c.outstanding : 0), 0), [customers]);
 
   return (
@@ -37,6 +41,13 @@ export default function Collections() {
         contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.lg }}
         ListHeaderComponent={<View>
         <SectionTitle>Customers with dues</SectionTitle>
+        {dues ? (
+          <Row gap={space.sm} style={{ marginBottom: space.sm }}>
+            <Chip label="All dues" active={!show} onPress={() => setShow('')} />
+            <Chip label="Overdue" active={show === 'overdue'} onPress={() => setShow('overdue')} />
+            <Chip label="90+ days" active={show === '90'} onPress={() => setShow('90')} />
+          </Row>
+        ) : null}
         {due.length ? due.map((c) => (
           <Card key={c.id} style={{ marginBottom: space.sm, padding: space.md }} onPress={() => router.push({ pathname: '/customer/[id]', params: { id: c.id } })}>
             <Row style={{ justifyContent: 'space-between' }}>
@@ -46,6 +57,9 @@ export default function Collections() {
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={{ fontWeight: '800', color: colors.warning }}>{formatMoney(c.outstanding)}</Text>
+                {dues?.[c.id] && dues[c.id].overdue > 0.009 ? (
+                  <Text style={{ color: colors.danger, fontSize: font.xs, fontWeight: '700' }}>Overdue {formatMoney(dues[c.id].overdue)} · {dues[c.id].oldestDaysOverdue}d</Text>
+                ) : null}
                 <Text style={{ color: colors.primary, fontSize: font.xs, fontWeight: '700' }}>{canCollect ? 'Collect →' : 'View →'}</Text>
               </View>
             </Row>

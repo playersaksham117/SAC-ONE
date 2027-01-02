@@ -8,6 +8,7 @@ import { Alert, LoadingState, Modal } from '../ui';
 import { accountLabel, defaultAccountFor } from '../../lib/accounts';
 import ShipToPicker from './ShipToPicker';
 import ProductPicker from '../common/ProductPicker';
+import CustomerPicker from '../common/CustomerPicker';
 import { CityInput, StateSelect } from '../common/IndiaPlaceFields';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -52,6 +53,9 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
         const list = custs.items || custs || [];
         setCustomers(list.some((c) => c.id === s.customerId) ? list : [{ id: s.customerId, name: s.customerName }, ...list]);
         const paid = (s.payments || []).find((p) => p.method !== 'credit');
+        const sumOf = (list) => Math.round(list.reduce((t, p) => t + Number(p.amount || 0), 0) * 100) / 100;
+        const tendered = (s.payments || []).length ? sumOf(s.payments.filter((p) => p.method !== 'credit')) : Number(s.amountPaid || 0);
+        const creditTendered = (s.payments || []).length ? sumOf(s.payments.filter((p) => p.method === 'credit')) : Number(s.amountCredit || 0);
         setForm({
           customerId: s.customerId,
           items: s.items.map((i) => ({
@@ -74,9 +78,10 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
           originalDate: istDay(s.completedAt || s.createdAt),
           invoiceDiscount: s.invoiceDiscount || 0,
           paymentMethod: paid ? paid.method : 'credit',
-          amountReceived: s.amountPaid,
-          // A fully paid bill stays fully paid when the total changes (unless the amount is typed).
-          followTotal: Number(s.amountCredit || 0) <= 0.009,
+          // what was paid at billing (money from customer receipts later stays with the receipts)
+          amountReceived: tendered,
+          // A bill paid in full at billing stays fully paid when the total changes (unless the amount is typed).
+          followTotal: creditTendered <= 0.009,
           notes: s.notes || '',
           paymentAccountId: paid?.paymentAccountId || '',
           customerPoNumber: s.customerPoNumber || '',
@@ -188,11 +193,9 @@ export default function EditInvoiceDialog({ saleId, onClose, onSaved }) {
               max={istDay()} value={form.billDate} onChange={(e) => setForm({ ...form, billDate: e.target.value || form.originalDate })} />
             {form.billDate !== form.originalDate && <span className="text-xs text-amber-700">was {form.originalDate.split('-').reverse().join('/')}</span>}
           </label>
-          <label className="block text-sm"><span className="label">Customer</span>
-            <select className="input-field" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
-              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-            </select>
-          </label>
+          <div className="block text-sm"><span className="label">Customer</span>
+            <CustomerPicker customers={customers} value={form.customerId} onChange={(customerId) => setForm({ ...form, customerId })} />
+          </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">

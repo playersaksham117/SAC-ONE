@@ -45,6 +45,7 @@ export function salePayload(sale: Sale, userId: string) {
       serial_numbers: l.serialNumbers?.length ? l.serialNumbers : undefined,
       batch_number: l.batchNumber || undefined,
       description: l.shortDescription ?? undefined,
+      sku_only: l.skuOnly && l.sku?.trim() ? true : undefined,
       cost_amount: l.costAmount ?? undefined,
     })),
   };
@@ -65,6 +66,7 @@ export function quotationPayload(q: Quotation, userId: string) {
     discount_amount: q.totals.invoiceDiscount,
     total_amount: q.totals.grandTotal,
     notes: q.notes ?? null,
+    terms_conditions: q.terms ?? null,
     items: q.totals.lines.map((l) => ({
       product_uuid: l.productId,
       sku: l.sku,

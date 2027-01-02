@@ -12,6 +12,8 @@ import { amountInWords } from '../lib/receipt';
 import { useCartTotals } from '../lib/useCartTotals';
 import { holdCurrentBill, saveQuotation } from '../services/pos';
 import { lineKey, useCart } from '../store/cart';
+import { QuotationTextFields } from './QuotationTextFields';
+import { SkuPill } from './SkuPill';
 import { nextTap, usePrefs, type TapTrack } from '../store/prefs';
 import { findByCode, searchProducts, useProducts } from '../store/catalog';
 import { useDevice } from '../store/device';
@@ -63,7 +65,7 @@ const cellText = { fontSize: font.sm, color: colors.text } as const;
 const head = { fontSize: font.xs, color: colors.textMuted, fontWeight: '700' as const, textTransform: 'uppercase' as const };
 
 // column widths of the item table (the item name takes the rest)
-const W = { n: 28, hsn: 78, qty: 72, unit: 50, rate: 96, disc: 84, gst: 54, tax: 84, amt: 100, act: 64 };
+const W = { n: 28, hsn: 78, qty: 72, unit: 50, rate: 96, disc: 84, gst: 54, taxable: 96, tax: 84, amt: 100, act: 64 };
 /** Narrower than this (e.g. inside the ERP next to its menu) the summary moves under the items. */
 const SIDE_SUMMARY_MIN = 1180;
 const SUMMARY_W = 320;
@@ -97,6 +99,8 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
   const issues = validateLine(line, { canOverridePrice: canOverride });
   const extra = [line.batchNumber ? `Batch ${line.batchNumber}` : '', line.serialNumbers?.length ? `S/N ${line.serialNumbers.join(', ')}` : ''].filter(Boolean).join(' · ');
   const [desc, setDesc] = useState(line.shortDescription ?? '');
+  const hasSku = Boolean(line.sku?.trim());
+  const skuOnly = Boolean(line.skuOnly) && hasSku;
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
       <Row gap={space.sm} style={{ paddingVertical: 8, alignItems: 'center' }}>
@@ -105,11 +109,24 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
           <Pressable onPress={tapName} disabled={!onTripleTap} testID={`inv-name-${lineKey(line)}`}
             accessibilityHint={onTripleTap ? 'Tap 3 times quickly to add this item on a new line' : undefined}
             style={{ alignSelf: 'flex-start', ...(onTripleTap ? { cursor: 'pointer', userSelect: 'none' } : {}) } as object}>
-            <Text style={[cellText, { fontWeight: '700' }]} numberOfLines={2} selectable={false}>{line.name}</Text>
+            <Text style={[cellText, { fontWeight: '700' }, skuOnly ? { color: colors.textMuted } : null]} numberOfLines={2} selectable={false}>{line.name}</Text>
           </Pressable>
-          <Text style={{ fontSize: font.xs, color: colors.textMuted }} numberOfLines={1}>
-            {line.sku}{compact ? ` · ${line.unit}` : ''} · Retail {formatMoney(line.listPrice)}{extra ? ` · ${extra}` : ''}
-          </Text>
+          <Row gap={6} style={{ marginTop: 2, alignItems: 'center' }}>
+            {hasSku ? (
+              <SkuPill
+                on={skuOnly}
+                label="SKU"
+                hint={skuOnly ? `Print ${line.name} by name` : `Print ${line.name} as SKU ${line.sku} only`}
+                onPress={() => updateLine(lineKey(line), { skuOnly: !skuOnly })}
+                testID={`inv-sku-only-${lineKey(line)}`}
+              />
+            ) : null}
+            <Text style={{ flex: 1, fontSize: font.xs, color: colors.textMuted }} numberOfLines={1}>
+              {skuOnly ? <Text style={{ color: colors.primary, fontWeight: '700' }}>Prints as </Text> : null}
+              <Text style={skuOnly ? { color: colors.primaryDark, fontWeight: '800', fontFamily: 'monospace' } : undefined}>{line.sku}</Text>
+              {compact ? ` · ${line.unit}` : ''} · Retail {formatMoney(line.listPrice)}{extra ? ` · ${extra}` : ''}
+            </Text>
+          </Row>
           {/* short description: printed under the item on this bill only */}
           <TextInput
             accessibilityLabel={`Short description for ${line.name}`}
@@ -132,6 +149,7 @@ function ItemRow({ line, index, canOverride, canCost, computed, compact, onTripl
           ? <Cell key={`d${line.discountAmount}`} width={W.disc} label={`Discount on ${line.name}`} value={line.discountAmount} onCommit={(v) => updateLine(lineKey(line), { discountAmount: v })} testID={`inv-disc-${line.productId}`} />
           : <Text style={[cellText, { width: W.disc, textAlign: 'right' }]}>{line.discountAmount ? formatMoney(line.discountAmount) : '—'}</Text>}
         <Text style={[cellText, { width: W.gst, textAlign: 'right' }]}>{line.gstRate}%</Text>
+        {compact ? null : <Text style={[cellText, { width: W.taxable, textAlign: 'right' }]}>{formatMoney(computed?.taxableAmount ?? 0)}</Text>}
         {compact ? null : <Text style={[cellText, { width: W.tax, textAlign: 'right', color: colors.textMuted }]}>{formatMoney(computed?.gstAmount ?? 0)}</Text>}
         <Text style={[cellText, { width: W.amt, textAlign: 'right', fontWeight: '800' }]}>{formatMoney(computed?.lineTotal ?? 0)}</Text>
         <Row gap={0} style={{ width: W.act, justifyContent: 'flex-end' }}>
@@ -182,7 +200,10 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
   const side = width === 0 || width >= SIDE_SUMMARY_MIN;
   const compact = (side ? width - SUMMARY_W : width) < FULL_TABLE_MIN && width > 0;
 
-  const results = useMemo(() => (query.trim() ? searchProducts(products, query, 8) : []), [products, query]);
+  const results = useMemo(() => (query.trim() ? searchProducts(products, query, 200) : []), [products, query]);
+  const skuLines = lines.filter((l) => l.sku?.trim());
+  const skuOn = skuLines.filter((l) => l.skuOnly).length;
+  const allSku = skuLines.length > 0 && skuOn === skuLines.length;
   const computed = useMemo(() => Object.fromEntries(totals.lines.map((l) => [lineKey(l), l])), [totals.lines]);
   const qty = lines.reduce((n, l) => n + l.quantity, 0);
 
@@ -273,6 +294,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
           <Row gap={space.sm}>
             {!quoting ? <Button title="Hold" variant="secondary" icon="pause" onPress={hold} disabled={!lines.length} style={{ flex: 1 }} testID="inv-hold" /> : null}
             <Button title="Clear" variant="secondary" icon="trash-outline" onPress={clear} disabled={!lines.length} style={{ flex: 1 }} testID="inv-clear" />
+            {!quoting ? <Button title="Challan" variant="secondary" icon="cube-outline" onPress={() => router.push('/challan/new')} disabled={!lines.length} style={{ flex: 1 }} testID="inv-challan" /> : null}
           </Row>
     </>
   );
@@ -338,7 +360,18 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
                 </View>
               ) : null}
             </Row>
-            <IconButton icon="barcode-outline" label="Scan barcode" tone="primary" onPress={() => router.push('/scan')} />
+            <Row gap={space.sm} style={{ alignItems: 'center' }}>
+              {skuLines.length ? (
+                <SkuPill
+                  on={allSku}
+                  label={allSku ? 'ALL AS SKU' : skuOn ? `SKU ${skuOn}/${skuLines.length}` : 'ALL AS SKU'}
+                  hint={allSku ? 'Print every item by name' : 'Print every item as its SKU only'}
+                  onPress={() => useCart.getState().setSkuOnlyAll(!allSku)}
+                  testID="inv-sku-only-all"
+                />
+              ) : null}
+              <IconButton icon="barcode-outline" label="Scan barcode" tone="primary" onPress={() => router.push('/scan')} />
+            </Row>
           </Row>
           <View style={{ zIndex: 2 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingHorizontal: space.md, height: 44, backgroundColor: colors.surface }}>
@@ -357,6 +390,8 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             </View>
             {results.length ? (
               <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, marginTop: 4, backgroundColor: colors.surface, overflow: 'hidden' }}>
+                {/* Every match, in a list that scrolls on its own (mouse wheel, scrollbar or finger drag) */}
+                <ScrollView style={{ maxHeight: Math.max(240, Math.min(440, win.height * 0.55)) }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator testID="inv-search-results">
                 {results.map((p) => {
                   const available = p.available - (pending[p.id] || 0);
                   return (
@@ -374,6 +409,10 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
                     </Pressable>
                   );
                 })}
+                </ScrollView>
+                <Text style={{ fontSize: font.xs, color: colors.textFaint, paddingHorizontal: space.md, paddingVertical: 4, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  {results.length >= 200 ? 'First 200 matches · type more to narrow' : `${results.length} match${results.length === 1 ? '' : 'es'}${results.length > 6 ? ' · scroll for more' : ''}`}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -388,6 +427,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             <Text style={[head, { width: W.rate, textAlign: 'right' }]}>Rate ₹</Text>
             <Text style={[head, { width: W.disc, textAlign: 'right' }]}>Disc ₹</Text>
             <Text style={[head, { width: W.gst, textAlign: 'right' }]}>GST</Text>
+            {compact ? null : <Text style={[head, { width: W.taxable, textAlign: 'right' }]}>Taxable ₹</Text>}
             {compact ? null : <Text style={[head, { width: W.tax, textAlign: 'right' }]}>Tax ₹</Text>}
             <Text style={[head, { width: W.amt, textAlign: 'right' }]}>Amount ₹</Text>
             <View style={{ width: W.act }} />
@@ -405,7 +445,8 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
 
         {/* Notes */}
         <Card style={{ padding: space.md }}>
-          <Text style={head}>Notes / terms (printed on the {quoting ? 'quotation' : 'invoice'})</Text>
+          {quoting ? <QuotationTextFields /> : <>
+          <Text style={head}>Notes / terms (printed on the invoice)</Text>
           <TextInput
             value={notes}
             onChangeText={setNotes}
@@ -416,6 +457,7 @@ export function GstInvoiceForm({ searchRef }: { searchRef?: Ref<TextInput> }) {
             style={{ marginTop: space.xs, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: space.sm, minHeight: 56, color: colors.text }}
             testID="inv-notes"
           />
+          </>}
         </Card>
 
         {/* Narrow: the summary under the items */}

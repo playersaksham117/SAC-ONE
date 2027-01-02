@@ -18,6 +18,8 @@ interface CartState {
   customerId: string | null;
   invoiceDiscount: number;
   notes: string;
+  /** Quotation terms typed for this one (null = the firm's usual quotation terms). */
+  terms: string | null;
   exchange: ExchangeCredit | null;
   /** Sale (bill) or quotation: the toggle on the Sell screen. */
   mode: 'sale' | 'quotation';
@@ -32,13 +34,16 @@ interface CartState {
   add: (p: Product, qty?: number, opts?: { newLine?: boolean; after?: string }) => void;
   /** key = lineKey(line); a product's first line is keyed by its productId. */
   setQty: (key: string, qty: number) => void;
-  updateLine: (key: string, patch: Partial<Pick<CartLine, 'unitPrice' | 'discountAmount' | 'serialNumbers' | 'shortDescription' | 'costAmount' | 'batchNumber'>>) => void;
+  updateLine: (key: string, patch: Partial<Pick<CartLine, 'unitPrice' | 'discountAmount' | 'serialNumbers' | 'shortDescription' | 'costAmount' | 'batchNumber' | 'skuOnly'>>) => void;
+  /** Print every line as its SKU only (on) or by name again (off). */
+  setSkuOnlyAll: (on: boolean) => void;
   remove: (key: string) => void;
   /** Put the lines back as they were (undo of a triple tap's first two taps). */
   restoreLines: (lines: CartLine[]) => void;
   setCustomer: (id: string | null) => void;
   setInvoiceDiscount: (amount: number) => void;
   setNotes: (notes: string) => void;
+  setTerms: (terms: string | null) => void;
   load: (bill: HeldBill) => void;
   startExchange: (credit: ExchangeCredit, customerId: string | null) => void;
   clear: () => void;
@@ -60,6 +65,7 @@ export const useCart = create<CartState>()(
       customerId: null,
       invoiceDiscount: 0,
       notes: '',
+      terms: null,
       exchange: null,
       mode: 'sale',
       fromQuotation: null,
@@ -78,7 +84,7 @@ export const useCart = create<CartState>()(
           lines: q.totals.lines.map((l) => ({
             productId: l.productId, name: l.name, sku: l.sku, barcode: l.barcode, hsn: l.hsn, unit: l.unit,
             quantity: l.quantity, unitPrice: l.unitPrice, listPrice: l.listPrice ?? l.unitPrice, discountAmount: l.discountAmount, gstRate: l.gstRate,
-            shortDescription: l.shortDescription ?? null, itemType: l.itemType,
+            shortDescription: l.shortDescription ?? null, itemType: l.itemType, ...(l.skuOnly ? { skuOnly: true } : {}),
           })),
           customerId: q.customer?.id ?? null,
           invoiceDiscount: q.totals.invoiceDiscount,
@@ -127,6 +133,10 @@ export const useCart = create<CartState>()(
         set((s) => ({ lines: s.lines.map((l) => (lineKey(l) === key ? { ...l, ...patch } : l)) }));
       },
 
+      setSkuOnlyAll(on) {
+        set((s) => ({ lines: s.lines.map((l) => ({ ...l, skuOnly: on })) }));
+      },
+
       remove(key) {
         set((s) => ({ lines: s.lines.filter((l) => lineKey(l) !== key) }));
       },
@@ -147,8 +157,12 @@ export const useCart = create<CartState>()(
         set({ notes });
       },
 
+      setTerms(terms) {
+        set({ terms });
+      },
+
       load(bill) {
-        set({ lines: bill.lines, customerId: bill.customerId, invoiceDiscount: bill.invoiceDiscount, notes: '' });
+        set({ lines: bill.lines, customerId: bill.customerId, invoiceDiscount: bill.invoiceDiscount, notes: '', terms: null });
       },
 
       startExchange(credit, customerId) {
@@ -156,7 +170,7 @@ export const useCart = create<CartState>()(
       },
 
       clear() {
-        set({ lines: [], customerId: null, invoiceDiscount: 0, notes: '', exchange: null, fromQuotation: null });
+        set({ lines: [], customerId: null, invoiceDiscount: 0, notes: '', terms: null, exchange: null, fromQuotation: null });
       },
     }),
     {

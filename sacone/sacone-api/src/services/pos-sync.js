@@ -12,6 +12,7 @@
  *  4. Stock only moves through the inventory movement engine (pos_sale / sales_return /
  *     adjustment requests awaiting approval) — never direct quantity writes.
  */
+import { cashDrawerService } from './cash-drawer.js';
 import { AppError } from '../core/http.js';
 import { nowIso } from '../core/utils.js';
 import { MOVEMENT_TYPES } from '../core/inventory-constants.js';
@@ -131,6 +132,7 @@ function phoneSale(s) {
       taxableAmount: i.taxableAmount, gstAmount: i.gstAmount, lineTotal: i.lineTotal, quantityReturned: i.quantityReturned,
       warranty: period(i.warrantyValue, i.warrantyUnit), guarantee: period(i.guaranteeValue, i.guaranteeUnit),
       serialNumbers: i.serialNumbers || [], shortDescription: i.shortDescription || null, batchNumber: i.batchNumber || null,
+      skuOnly: Boolean(i.skuOnly),
     })),
     subtotal: s.subtotal, itemDiscountTotal: s.itemDiscountTotal, invoiceDiscount: s.invoiceDiscount,
     taxableAmount: s.taxableAmount, cgstAmount: s.cgstAmount, sgstAmount: s.sgstAmount, igstAmount: s.igstAmount,
@@ -169,7 +171,8 @@ function phoneQuotation(q) {
     validUntil: q.validUntil || null,
     status: q.status,
     preparedBy: q.createdByName || null,
-    notes: q.notes || null,
+    notes: q.customerNotes || null,
+    terms: q.termsConditions || null,
     // the quotation's own Bill To address (edited in the ERP) first, else the customer's
     customer: c && !c.isWalkIn
       ? { id: c.id, name: c.name, phone: c.phone || null, gstin: c.gstNumber || null, gstStateCode: stateCodeOf(c), ...quoteAddress(snap, c) }
@@ -341,6 +344,8 @@ export class PosSyncService {
         labels: labelPrintSettings(),
         // Registered firms' addresses for the Ship To picker at checkout.
         shipToAddresses: firmService.shipToAddresses(),
+        // Cash drawer on the receipt printer: open it for cash bills, count notes at checkout.
+        cashDrawer: cashDrawerService.terminalSettings(),
       },
     };
   }
@@ -610,6 +615,7 @@ export class PosSyncService {
       quotationDate: date.slice(0, 10),
       validUntil: /^\d{4}-\d{2}-\d{2}$/.test(str(q.valid_until)) ? str(q.valid_until) : undefined,
       status: 'sent',
+      termsConditions: str(q.terms_conditions) || undefined,
       notes: [q.notes, `From ${device.name} (${device.code}-${ref})`].filter(Boolean).join(' · '),
       customerPoNumber: str(q.customer_po_number).slice(0, 60) || undefined,
       customerPoDate: str(q.customer_po_number) && /^\d{4}-\d{2}-\d{2}$/.test(str(q.customer_po_date)) ? str(q.customer_po_date) : undefined,
@@ -658,6 +664,7 @@ export class PosSyncService {
       if (item.tax_rate != null) line.gstPercentage = num(item.tax_rate);
       // per-bill work description and the cost of providing the line (services)
       if (item.description != null) line.description = str(item.description);
+      if (item.sku_only === true || item.sku_only === 1) line.skuOnly = true;
       if (item.cost_amount != null && Number.isFinite(Number(item.cost_amount)) && Number(item.cost_amount) >= 0) line.costAmount = num(item.cost_amount);
       return line;
     });

@@ -4,11 +4,12 @@ import { AppError } from '../core/http.js';
 import { generateId, nowIso } from '../core/utils.js';
 import { getFinancialYear } from '../core/financial-year.js';
 import { repos } from '../repositories/index.js';
+import { notesKeepingMark } from '../repositories/sqlite/quotations.js';
 import { authService } from './index.js';
 import { calculateCartTotals, posService } from './pos.js';
 import { buildQuotationDocument } from './document-template.js';
 import { documentShareService } from './document-share.js';
-import { signStampForPrint } from './pos.js';
+import { defaultQuotationTerms, signStampForPrint } from './pos.js';
 import { stateCodeOf } from '../core/gst-state.js';
 
 const quoteRepo = repos.quotations;
@@ -171,7 +172,8 @@ export class QuotationService {
         financialYear: fy,
         ...totals,
         notes: data.notes,
-        termsConditions: data.termsConditions,
+        // kept on the quotation, so a later change of the firm's terms does not alter it
+        termsConditions: String(data.termsConditions || '').trim().slice(0, 2000) || defaultQuotationTerms(),
         customerSnapshot: snapshot,
         sentAt: data.status === 'sent' ? nowIso() : null,
         createdBy: actor.user.id,
@@ -240,7 +242,7 @@ export class QuotationService {
         quotationDate: data.quotationDate || existing.quotationDate,
         validUntil: data.validUntil || existing.validUntil,
         ...totals,
-        notes: data.notes !== undefined ? data.notes : existing.notes,
+        notes: data.notes !== undefined ? notesKeepingMark(data.notes, existing.notes) : existing.notes,
         termsConditions: data.termsConditions !== undefined ? data.termsConditions : existing.termsConditions,
         customerSnapshot: snapshot,
         updatedBy: actor.user.id,
@@ -295,7 +297,7 @@ export class QuotationService {
     const quote = quoteRepo.findById(id);
     if (!quote) throw new AppError('Quotation not found', 404);
     const firm = numberingRepo.getFirm(quote.firmId);
-    return buildQuotationDocument({ firm, quotation: quote, signStamp: signStampForPrint() });
+    return buildQuotationDocument({ firm, quotation: { ...quote, notes: quote.customerNotes, termsConditions: quote.termsConditions || defaultQuotationTerms() }, signStamp: signStampForPrint() });
   }
 
   recordPrint(id, actor, req) {

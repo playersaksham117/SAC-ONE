@@ -37,6 +37,9 @@ function range(query) {
 const change = (now, before) => (before ? r2(((now - before) / Math.abs(before)) * 100) : null);
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** A line's sale value: before GST, except a quick bill, which counts with its GST (its profit includes the tax). */
+const LINE_VALUE = `(i.taxable_amount + CASE WHEN COALESCE(s.document_type, '') = 'quick_bill' THEN COALESCE(i.gst_amount, 0) ELSE 0 END)`;
+
 export class DashboardService {
   sales(query, actor) {
     authService.checkPermission(actor.permissions, 'pos.sales.view');
@@ -60,7 +63,7 @@ export class DashboardService {
         WHERE r.status != 'cancelled' AND ${day('r.created_at')} BETWEEN ? AND ?${wh}`).get(a, b, ...whArgs);
       const cost = db.prepare(`
         SELECT COALESCE(SUM(COALESCE(i.cost_amount, (i.quantity - COALESCE(i.quantity_returned,0)) * COALESCE(p.purchase_price,0))),0) cogs,
-               COALESCE(SUM(i.taxable_amount * (CASE WHEN i.quantity > 0 THEN (i.quantity - COALESCE(i.quantity_returned,0)) / i.quantity ELSE 1 END)),0) netTaxable,
+               COALESCE(SUM(${LINE_VALUE} * (CASE WHEN i.quantity > 0 THEN (i.quantity - COALESCE(i.quantity_returned,0)) / i.quantity ELSE 1 END)),0) netTaxable,
                COALESCE(SUM(i.quantity - COALESCE(i.quantity_returned,0)),0) units
         FROM pos_sale_items i JOIN pos_sales s ON s.id = i.sale_id LEFT JOIN products p ON p.id = i.product_id
         WHERE ${COUNTED} AND ${inRange}${wh}`).get(a, b, ...whArgs);
@@ -101,7 +104,7 @@ export class DashboardService {
       SELECT ${bucket} k, COUNT(*) bills, COALESCE(SUM(s.grand_total),0) sales, COALESCE(SUM(s.gst_amount),0) gst
       FROM pos_sales s WHERE ${COUNTED} AND ${inRange}${wh} GROUP BY k`).all(from, to, ...whArgs);
     const profitRows = db.prepare(`
-      SELECT ${bucket} k, COALESCE(SUM(i.taxable_amount * (CASE WHEN i.quantity > 0 THEN (i.quantity - COALESCE(i.quantity_returned,0)) / i.quantity ELSE 1 END)
+      SELECT ${bucket} k, COALESCE(SUM(${LINE_VALUE} * (CASE WHEN i.quantity > 0 THEN (i.quantity - COALESCE(i.quantity_returned,0)) / i.quantity ELSE 1 END)
         - COALESCE(i.cost_amount, (i.quantity - COALESCE(i.quantity_returned,0)) * COALESCE(p.purchase_price,0))),0) profit
       FROM pos_sale_items i JOIN pos_sales s ON s.id = i.sale_id LEFT JOIN products p ON p.id = i.product_id
       WHERE ${COUNTED} AND ${inRange}${wh} GROUP BY k`).all(from, to, ...whArgs);

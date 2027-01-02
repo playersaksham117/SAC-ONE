@@ -60,6 +60,7 @@ export default function Sell() {
     setSeries(v);
   };
   const canQuote = useCan('quote');
+  const canChallans = useCan('viewSales');
   const quoting = canQuote && mode === 'quotation';
   const add = useCart((s) => s.add);
   const setQty = useCart((s) => s.setQty);
@@ -268,6 +269,7 @@ export default function Sell() {
         right={(
           <Row gap={2}>
             <IconButton icon="refresh" label="Sync now" onPress={() => syncNow()} />
+            {canChallans ? <IconButton icon="cube-outline" label="Delivery challans" onPress={() => router.push('/challans')} /> : null}
             <View>
               <IconButton icon="pause-circle-outline" label="Held bills" onPress={() => router.push('/sales?tab=held')} />
               {heldCount ? (

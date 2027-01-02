@@ -29,7 +29,7 @@ const INVOICE_COLUMNS = [
   { label: 'Date', value: (i) => day(i.date) },
   { label: 'Invoice', value: (i) => i.invoiceNumber },
   { label: 'Customer', value: (i) => i.customerName },
-  { label: 'Sale value (ex-GST)', value: (i) => i.revenue },
+  { label: 'Sale value (ex-GST; quick bill with GST)', value: (i) => i.revenue },
   { label: 'Purchase cost (ex-GST)', value: (i) => i.cost },
   { label: 'Profit before commission', value: (i) => i.profit },
   { label: 'Commission', value: (i) => i.commission },
@@ -44,7 +44,7 @@ const LINE_COLUMNS = [
   { label: 'Item', value: (l) => l.productName },
   { label: 'SKU', value: (l) => l.sku },
   { label: 'Qty kept', value: (l) => l.quantity },
-  { label: 'Sold at (ex-GST)', value: (l) => l.soldAt },
+  { label: 'Sold at (ex-GST; quick bill with GST)', value: (l) => l.soldAt },
   { label: 'Cost per unit', value: (l) => l.unitCost },
   { label: 'Cost from', value: (l) => l.costNote || l.costSource },
   { label: 'Sale value', value: (l) => l.revenue },
@@ -148,7 +148,7 @@ export default function SaleProfit() {
     <div className="space-y-4">
       <PageHeader
         title="Profit / Loss per Sale"
-        description="Each invoice’s sale value against what its items cost to buy, less the sales agent’s commission. Both before GST, after discounts; returned quantity is left out; no other expenses are deducted."
+        description="Each invoice’s sale value against what its items cost to buy, less the sales agent’s commission. Both before GST, after discounts; returned quantity is left out; no other expenses are deducted. A quick bill counts at its full value with GST."
         actions={(
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" onClick={() => exportCsv(tab === 'products' ? 'products' : 'invoices')} disabled={!data}>⬇ Export CSV</button>
@@ -199,12 +199,12 @@ export default function SaleProfit() {
 
           {t.serviceCostMissing > 0 && (
             <p className="rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-900">
-              {t.serviceCostMissing} service line(s) have no job cost yet, so their whole sale value shows as profit. Open the sale (▸) and type what the job cost you — labour, parts, travel, sub-contractor — next to the line.
+              {t.serviceCostMissing} service line(s) have no job cost yet, so they are counted at zero profit. Open the sale (▸) and type what the job cost you — labour, parts, travel, sub-contractor — next to the line.
             </p>
           )}
           {(t.missingCostLines > 0 || t.masterPriceLines > 0) && (
             <p className="rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-900">
-              {t.missingCostLines > 0 && <>{t.missingCostLines} item line(s) have no purchase rate and no Product Master purchase price, so their cost is taken as ₹0 (marked “no cost”). </>}
+              {t.missingCostLines > 0 && <>{t.missingCostLines} item line(s) have no purchase rate and no Product Master purchase price, so they are counted at zero profit, not their whole price (marked “no cost”). Set the purchase price in Products to see their real profit. </>}
               {t.masterPriceLines > 0 && <>{t.masterPriceLines} line(s) had no purchase bill up to the sale date, so the Product Master purchase price is used (marked “master”).</>}
             </p>
           )}

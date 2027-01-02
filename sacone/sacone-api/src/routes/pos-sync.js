@@ -13,9 +13,13 @@ import { currentSeq, waitForChange } from '../realtime/change-feed.js';
 import { currentFirmId } from '../database/context.js';
 import { serverAddresses } from '../core/server-addresses.js';
 import { attendanceService } from '../services/attendance.js';
-import { appUpdateService } from '../services/app-updates.js';
+import { appUpdateService, staffAppUpdateService } from '../services/app-updates.js';
 import { signInLimit } from '../core/login-guard.js';
 import { posPairing } from '../services/pos-pairing.js';
+import { cashDrawerService } from '../services/cash-drawer.js';
+import { deliveryChallanService } from '../services/delivery-challans.js';
+import { allCustomersAgeing, customerAgeing } from '../services/party-statements.js';
+import { crmService } from '../services/crm.js';
 
 /** Tables behind what a terminal pulls (catalogue, stock, customers, staff, settings). */
 const POS_PULL_TABLES = new Set([
@@ -47,6 +51,21 @@ appInstallRouter.get('/', asyncHandler(async (req, res) => {
 }));
 appInstallRouter.get('/sac-pos.apk', asyncHandler(async (req, res) => {
   const { file, name, size } = appUpdateService.apkFile();
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Length', String(size));
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.sendFile(file);
+}));
+
+/**
+ * SACONE Staff app: the newest version this server holds (the app checks it to offer "Update"),
+ * and the APK itself (first install from the QR in ERP → Employees & Payroll, or the in-app update).
+ */
+appInstallRouter.get('/staff', asyncHandler(async (req, res) => {
+  sendSuccess(res, staffAppUpdateService.latest());
+}));
+appInstallRouter.get('/sacone-staff.apk', asyncHandler(async (req, res) => {
+  const { file, name, size } = staffAppUpdateService.apkFile(req.query.versionCode);
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.setHeader('Content-Length', String(size));
   res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
@@ -160,6 +179,84 @@ posSyncRouter.post('/attendance', asyncHandler(async (req, res) => {
   sendSuccess(res, attendanceService.posPunch(staff, String(req.body?.action || 'status')));
 }));
 
+/** Open the cash drawer on the receipt printer: a cash bill ('sale', with the counted notes) or the button ('manual'). */
+posSyncRouter.post('/cash-drawer/open', asyncHandler(async (req, res) => {
+  const userId = String(req.body?.userId || '');
+  const staff = userId ? posSyncService.staffStatus(req.device, { ids: userId }).staff[0] : null;
+  sendSuccess(res, await cashDrawerService.openFromTerminal(req.device, staff && { ...staff, id: userId }, req.body || {}));
+}));
+
+/**
+ * Delivery challans from the terminal (goods out without a sale: on approval, job work, sample).
+ * Online only: the ERP gives the challan its number and takes the stock out at once. Acts as the
+ * signed-in staff member (?userId= / body.userId) with their ERP role's permissions.
+ */
+function challanActor(req) {
+  const userId = String(req.body?.userId || req.query.userId || '');
+  const staff = userId ? posSyncService.staffStatus(req.device, { ids: userId }).staff[0] : null;
+  if (!staff?.isActive) throw new AppError('Sign in on SAC-POS again: this staff member may not use this terminal', 403);
+  const perms = staff.permissions;
+  const has = (key) => perms.includes('*') || perms.includes(key);
+  return { actor: { user: { id: userId, fullName: staff.fullName, email: staff.email || '' }, permissions: perms }, has };
+}
+/**
+ * Customer dues by age (same as the ERP statement), for staff who may collect payments or see
+ * sales. A payment reminder sent from the terminal is noted on the customer's CRM timeline (with
+ * an optional follow-up) when the staff member may add CRM activity.
+ */
+function duesActor(req) {
+  const { actor, has } = challanActor(req);
+  if (!has('parties.customer_receipts.create') && !has('pos.sales.view') && !has('parties.customers.view')) {
+    throw new AppError('Not allowed to see customer dues', 403);
+  }
+  return { actor: { ...actor, permissions: ['parties.customers.view'] }, has, staff: actor };
+}
+posSyncRouter.get('/customers/ageing', asyncHandler(async (req, res) => {
+  sendSuccess(res, allCustomersAgeing(duesActor(req).actor));
+}));
+posSyncRouter.get('/customers/:id/ageing', asyncHandler(async (req, res) => {
+  sendSuccess(res, customerAgeing(req.params.id, duesActor(req).actor));
+}));
+posSyncRouter.post('/customers/:id/reminder', asyncHandler(async (req, res) => {
+  const { has, staff } = duesActor(req);
+  if (!has('crm.activities.create')) return sendSuccess(res, { logged: false });
+  const b = req.body || {};
+  const channel = ['whatsapp', 'sms', 'share'].includes(b.channel) ? b.channel : 'whatsapp';
+  const tone = ['friendly', 'firm', 'final'].includes(b.tone) ? b.tone : 'friendly';
+  const amount = Math.max(Number(b.amount) || 0, 0).toFixed(2);
+  const who = { ...staff, permissions: ['crm.activities.create', 'crm.activities.view'] };
+  crmService.addActivity({ customerId: req.params.id, kind: channel === 'whatsapp' ? 'whatsapp' : 'call', notes: `Payment reminder (${tone}) sent from SAC-POS by ${channel}: ₹${amount}` }, who);
+  let followUp = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(b.followUpDate || ''))) {
+    crmService.addFollowUp({ customerId: req.params.id, kind: 'call', dueDate: b.followUpDate, purpose: `Payment follow-up: ₹${amount}` }, who);
+    followUp = b.followUpDate;
+  }
+  sendSuccess(res, { logged: true, followUp });
+}));
+posSyncRouter.get('/challans', asyncHandler(async (req, res) => {
+  const { actor, has } = challanActor(req);
+  if (!has('pos.sales.view') && !has('pos.sales.create')) throw new AppError('Not allowed to see delivery challans', 403);
+  const own = has('pos.sales.view') ? {} : { createdBy: actor.user.id };
+  const filters = { ...own, status: req.query.status, search: req.query.search, limit: req.query.limit || 100 };
+  sendSuccess(res, deliveryChallanService.list(filters, { ...actor, permissions: ['pos.sales.view'] }));
+}));
+posSyncRouter.get('/challans/:id', asyncHandler(async (req, res) => {
+  const { actor, has } = challanActor(req);
+  if (!has('pos.sales.view') && !has('pos.sales.create')) throw new AppError('Not allowed to see delivery challans', 403);
+  const challan = deliveryChallanService.get(req.params.id, { ...actor, permissions: ['pos.sales.view'] });
+  if (!has('pos.sales.view') && challan.createdBy !== actor.user.id) throw new AppError('Delivery challan not found', 404);
+  sendSuccess(res, challan);
+}));
+posSyncRouter.post('/challans', asyncHandler(async (req, res) => {
+  const { actor } = challanActor(req);
+  const { userId, ...data } = req.body || {};
+  sendSuccess(res, deliveryChallanService.create({ ...data, warehouseId: req.device.warehouseId }, actor, req), 201);
+}));
+posSyncRouter.post('/challans/:id/close', asyncHandler(async (req, res) => {
+  const { actor } = challanActor(req);
+  sendSuccess(res, deliveryChallanService.close(req.params.id, req.body || {}, actor, req));
+}));
+
 posSyncRouter.get('/staff', asyncHandler(async (req, res) => {
   sendSuccess(res, posSyncService.staffStatus(req.device, req.query));
 }));
@@ -212,6 +309,23 @@ posDeviceAdminRouter.get('/app-release', asyncHandler(async (req, res) => {
 }));
 posDeviceAdminRouter.post('/app-release/check', asyncHandler(async (req, res) => {
   sendSuccess(res, await appUpdateService.checkNow(req.actor));
+}));
+
+// Cash drawer on the receipt printer (declared before /:id)
+posDeviceAdminRouter.get('/cash-drawer', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.config(req.actor));
+}));
+posDeviceAdminRouter.put('/cash-drawer', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.saveConfig(req.body, req.actor));
+}));
+posDeviceAdminRouter.get('/cash-drawer/printers', asyncHandler(async (req, res) => {
+  sendSuccess(res, await cashDrawerService.printers(req.actor));
+}));
+posDeviceAdminRouter.post('/cash-drawer/test', asyncHandler(async (req, res) => {
+  sendSuccess(res, await cashDrawerService.test(req.actor));
+}));
+posDeviceAdminRouter.get('/cash-drawer/log', asyncHandler(async (req, res) => {
+  sendSuccess(res, cashDrawerService.log(req.query, req.actor));
 }));
 
 // Sync inbox (declared before /:id so the paths don't collide)

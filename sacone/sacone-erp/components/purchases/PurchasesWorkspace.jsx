@@ -13,6 +13,7 @@ import DebitNoteDialog from '../notes/DebitNoteDialog';
 import PurchaseBillForm from './PurchaseBillForm';
 import PurchaseDocView from './PurchaseDocView';
 import { downloadCsv, toCsv } from '../../lib/csv';
+import { PURCHASE_ITEM_COLUMNS, firmSlug } from '../../lib/item-register';
 
 function money(n) {
   return `₹${Number(n || 0).toFixed(2)}`;
@@ -80,6 +81,17 @@ async function loadPurchaseDocument(kind, id) {
     defaultLayout: invoice.layout,
     items: doc.items,
     csvName: doc[spec.numberKey],
+    csvInfo: {
+      firmName: company?.businessName || company?.legalName || '',
+      firmGstin: company?.gstNumber || '',
+      numberLabel: spec.label,
+      number: doc[spec.numberKey],
+      date: doc[spec.dateKey] ? new Date(doc[spec.dateKey]).toLocaleDateString('en-IN') : '',
+      partyLabel: 'Supplier',
+      party: doc.supplierName || '',
+      partyGstin: (supplier?.gstNumber || '').trim(),
+      interstate: Number(doc.igstAmount || 0) > 0,
+    },
   };
 }
 
@@ -118,6 +130,19 @@ export default function PurchasesWorkspace() {
       const data = await apiRequest(`/api/purchases/${spec.path}?limit=5000`);
       const rows = Array.isArray(data) ? data : data.items || [];
       downloadCsv(`purchase-${spec.path}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows, spec.columns));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** Item-wise purchase register: one row per bill line with firm, supplier, HSN, rate, taxes. */
+  const exportItemsCsv = async () => {
+    setExporting(true);
+    try {
+      const data = await apiRequest('/api/purchases/bills/item-lines');
+      downloadCsv(`purchase-items-${firmSlug(data.items)}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(data.items, PURCHASE_ITEM_COLUMNS));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -232,13 +257,15 @@ export default function PurchasesWorkspace() {
         discountPercent: Number(l.discountPercent) || 0,
         hsnCode: l.hsnCode || '',
         batchNumber: l.batchNumber || null,
+        serials: String(l.serials || '').split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean),
+        generateSerials: Boolean(l.generateSerials),
       }));
       if (editBillId) {
         const { purchaseOrderId: _po, ...form } = billForm;
         await apiRequest(`/api/purchases/bills/${editBillId}`, { method: 'PUT', body: JSON.stringify({ ...form, items }) });
         setMessage('Purchase bill updated — stock and supplier balance adjusted.');
       } else {
-        await apiRequest('/api/purchases/bills', {
+        const posted = await apiRequest('/api/purchases/bills', {
           method: 'POST',
           body: JSON.stringify({
             ...billForm,
@@ -247,7 +274,10 @@ export default function PurchasesWorkspace() {
             items,
           }),
         });
-        setMessage('Purchase bill posted — stock updated, payable recorded.');
+        const paidNow = Number(posted?.amountPaid || 0);
+        setMessage(paidNow > 0.009
+          ? `Purchase bill ${posted.billNumber} posted — stock updated; paid ${paidNow.toFixed(2)}${Number(posted.amountPayable || 0) > 0.009 ? `, ${Number(posted.amountPayable).toFixed(2)} on credit` : ' in full'}.`
+          : 'Purchase bill posted — stock updated, payable recorded.');
       }
       setBillModal(false);
       setEditBillId(null);
@@ -392,6 +422,8 @@ export default function PurchasesWorkspace() {
         hsnCode: i.hsnCode || '',
         gstPercentage: i.gstPercentage,
         batchNumber: i.batchNumber || '',
+        serials: (i.serials || []).join('\n'),
+        generateSerials: false,
       })));
       setEditBillId(bill.id);
       setBillModal(true);
@@ -596,6 +628,9 @@ Reason (optional):`);
             )}
             {TAB_DOC[tab] && (
               <button type="button" className="btn-secondary" onClick={exportCsv} disabled={exporting}>{exporting ? 'Exporting…' : '⬇ Export CSV'}</button>
+            )}
+            {TAB_DOC[tab] === 'bill' && (
+              <button type="button" className="btn-secondary" onClick={exportItemsCsv} disabled={exporting} title="One row per item: firm, bill, supplier, product, HSN, qty, rate, discount, taxable, CGST / SGST / IGST, totals">⬇ Item-wise CSV</button>
             )}
           </>
         )}

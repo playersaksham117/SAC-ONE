@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest, getApiBase } from '../../lib/api';
 import { useLiveRefresh } from '../../lib/live';
+import { PaymentReminder, StatementAgeingTable } from './StatementAgeing';
 
 function money(n) {
   return `₹${Number(n || 0).toFixed(2)}`;
@@ -13,6 +14,7 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
     dateFrom: '',
     dateTo: '',
     transactionType: '',
+    quickBills: '', // '' = auto (left out when the firm also has GST invoices), 'show', 'hide'
   });
   const [statement, setStatement] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -25,6 +27,7 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
       if (filters.dateFrom) q.set('dateFrom', filters.dateFrom);
       if (filters.dateTo) q.set('dateTo', filters.dateTo);
       if (filters.transactionType) q.set('transactionType', filters.transactionType);
+      if (filters.quickBills) q.set('quickBills', filters.quickBills);
       const base = partyType === 'customer' ? `/api/customers/${partyId}/statement` : `/api/suppliers/${partyId}/statement`;
       setStatement(await apiRequest(`${base}?${q}`));
     } catch (e) {
@@ -42,6 +45,7 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
     if (filters.dateFrom) q.set('dateFrom', filters.dateFrom);
     if (filters.dateTo) q.set('dateTo', filters.dateTo);
     if (filters.transactionType) q.set('transactionType', filters.transactionType);
+    if (filters.quickBills) q.set('quickBills', filters.quickBills);
     const base = partyType === 'customer' ? `/api/customers/${partyId}/statement` : `/api/suppliers/${partyId}/statement`;
     window.open(`${getApiBase()}${base}?${q}`, '_blank');
   };
@@ -86,6 +90,20 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
             <p className="text-sm text-slate-600">
               {statement.customer?.name || statement.supplier?.name}
             </p>
+            {statement.quickBills?.count > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900 print:hidden" data-testid="statement-quick-bills">
+                <span>
+                  {statement.quickBills.hidden
+                    ? `${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'} (₹${Number(statement.quickBills.total).toFixed(2)}, due ₹${Number(statement.quickBills.due).toFixed(2)}) not shown: this firm also bills them on GST invoices. Balance and ageing are without them.`
+                    : `Includes ${statement.quickBills.count} Quick Bill${statement.quickBills.count === 1 ? '' : 's'} (₹${Number(statement.quickBills.total).toFixed(2)}).`}
+                </span>
+                <label className="ml-auto flex items-center gap-1.5 font-semibold">
+                  <input type="checkbox" checked={!statement.quickBills.hidden}
+                    onChange={(e) => setFilters({ ...filters, quickBills: e.target.checked ? 'show' : 'hide' })} data-testid="statement-show-qb" />
+                  Show Quick Bills
+                </label>
+              </div>
+            )}
             <div className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-sm">
               <div>Opening<br /><strong>{money(summary.openingBalance)}</strong></div>
               <div>{partyType === 'customer' ? 'Sales' : 'Purchases'}<br /><strong>{money(summary.totalSales || summary.totalPurchases)}</strong></div>
@@ -95,6 +113,9 @@ export default function PartyStatementView({ partyType = 'customer', partyId, on
               <div>{partyType === 'customer' ? 'Receivable' : 'Payable'}<br /><strong>{money(summary.closingBalance)}</strong></div>
             </div>
           </div>
+
+          <StatementAgeingTable ageing={statement.ageing} partyType={partyType} />
+          <PaymentReminder partyType={partyType} party={statement.customer || statement.supplier} ageing={statement.ageing} />
 
           <div className="overflow-auto rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">

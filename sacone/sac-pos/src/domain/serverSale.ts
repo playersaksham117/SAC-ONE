@@ -12,7 +12,7 @@ export interface ServerSale {
     productId: string; name: string; sku: string; hsn: string | null; unit: string;
     quantity: number; unitPrice: number; discountAmount: number; gstRate: number;
     taxableAmount: number; gstAmount: number; lineTotal: number; quantityReturned: number;
-    warranty: Period | null; guarantee: Period | null; serialNumbers: string[]; shortDescription: string | null; batchNumber?: string | null;
+    warranty: Period | null; guarantee: Period | null; serialNumbers: string[]; shortDescription: string | null; batchNumber?: string | null; skuOnly?: boolean;
   }[];
   subtotal: number; itemDiscountTotal: number; invoiceDiscount: number; taxableAmount: number;
   cgstAmount: number; sgstAmount: number; igstAmount: number; gstAmount: number; grandTotal: number;
@@ -35,6 +35,7 @@ export interface ServerQuotation {
   status: string;
   preparedBy: string | null;
   notes: string | null;
+  terms?: string | null;
   customer: { id: string | null; name: string; phone: string | null; gstin: string | null; gstStateCode: string | null; address?: string | null; city?: string | null; state?: string | null } | null;
   customerPo: { number: string; date: string | null } | null;
   items: Omit<ServerSale['items'][number], 'quantityReturned' | 'serialNumbers'>[];
@@ -65,6 +66,8 @@ export function withServerSale(local: Sale, s: ServerSale): Sale {
       serialNumbers: i.serialNumbers.length ? i.serialNumbers : undefined,
       batchNumber: i.batchNumber ?? null,
       shortDescription: i.shortDescription,
+      // printed by SKU only: as saved on the server, or as chosen on this phone
+      ...(i.skuOnly || oldLines.get(i.productId)?.skuOnly ? { skuOnly: true } : {}),
       gross,
       invoiceDiscountShare: Math.max(0, r2(gross - i.discountAmount - i.taxableAmount)),
       taxableAmount: i.taxableAmount, gstAmount: i.gstAmount, lineTotal: i.lineTotal,
@@ -128,6 +131,7 @@ export function erpQuotation(q: ServerQuotation): Quotation {
     totals: asSale.totals,
     validUntil: (q.validUntil || (q.date || q.createdAt)).slice(0, 10),
     notes: q.notes,
+    terms: q.terms ?? null,
     status: q.status === 'converted' ? 'converted' : 'open',
     sync: 'synced', serverId: q.id, serverNumber: q.number,
     origin: 'erp', erpStatus: q.status, customerPo: q.customerPo,
@@ -145,6 +149,7 @@ export function withServerQuotation(local: Quotation, erp: Quotation): Quotation
     totals: erp.totals,
     validUntil: erp.validUntil,
     notes: erp.notes,
+    terms: erp.terms ?? null,
     customerPo: erp.customerPo,
     erpStatus: erp.erpStatus,
     serverNumber: erp.serverNumber ?? local.serverNumber,

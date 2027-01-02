@@ -12,6 +12,7 @@ import {
   MODULE_DEFINITIONS,
   DEFAULT_ROLES,
   buildPermissionKey,
+  viewOnlyKeys,
 } from '../core/constants.js';
 import { skuEngineRepo } from '../services/sku-engine.js';
 import { ApprovalRepository } from '../repositories/sqlite/approvals.js';
@@ -126,7 +127,7 @@ function seedRoles(db) {
     if (roleDef.allPermissions) {
       keys = allPermissions.map((p) => p.permission_key);
     } else if (roleDef.viewOnly) {
-      keys = allPermissions.filter((p) => p.permission_key.endsWith('.view')).map((p) => p.permission_key);
+      keys = viewOnlyKeys(roleDef, allPermissions.map((p) => ({ ...p, action: p.permission_key.split('.').pop() })));
     } else {
       keys = roleDef.permissionKeys || [];
     }
@@ -202,7 +203,7 @@ function syncBuiltInRoleDefaults(db, now) {
     const defaults = roleDef.allPermissions
       ? allPermissions.map((p) => p.permission_key)
       : roleDef.viewOnly
-        ? allPermissions.filter((p) => p.action === 'view').map((p) => p.permission_key)
+        ? viewOnlyKeys(roleDef, allPermissions)
         : (roleDef.permissionKeys || []).filter((k) => idByKey[k]);
 
     const snapshotKey = roleDefaultsKey(role);

@@ -122,6 +122,11 @@ export default function PurchaseDocView({ kind, id, onClose, actions }) {
                       <div className="text-[11px] text-slate-400">
                         {[l.sku, l.hsnCode ? `HSN ${l.hsnCode}` : null].filter(Boolean).join(' · ')}
                       </div>
+                      {l.serials?.length > 0 && (
+                        <div className="mt-1 font-mono text-[11px] text-slate-600" data-testid={`doc-serials-${idx}`}>
+                          S/N: {l.serials.join(', ')}
+                        </div>
+                      )}
                     </td>
                     {hasBatch && <td className="px-3 py-2 font-mono text-xs">{l.batchNumber || '—'}</td>}
                     <td className="px-3 py-2 text-right">{qtyText(l.quantity)}{l.unit ? <span className="text-xs text-slate-400"> {l.unit}</span> : null}</td>

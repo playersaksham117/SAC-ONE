@@ -13,12 +13,12 @@ import { ReconnectBanner } from '../../ui/ConnectForm';
 import { useDevice } from '../../store/device';
 import { useLedger } from '../../store/ledger';
 import { usePrefs } from '../../store/prefs';
-import { useCurrentUser, useSession } from '../../store/session';
+import { useCan, useCurrentUser, useSession } from '../../store/session';
 import { syncNow, useSyncStatus } from '../../sync/engine';
 import { confirm } from '../../ui/dialogs';
 import { DocSyncBadge } from '../../ui/SyncBadge';
-import { AttendanceCard } from '../../ui/AttendanceCard';
 import { AppUpdateCard } from '../../ui/AppUpdateCard';
+import { openCashDrawer, useDrawerStatus } from '../../lib/cashDrawer';
 import {
   Badge, Banner, Button, Card, Divider, Field, Header, KeyValue, Row, Screen, SectionTitle, StatTile, colors, font, space,
 } from '../../ui/components';
@@ -70,9 +70,13 @@ function FirmCard() {
 }
 
 export default function More() {
+  const canChallans = useCan('viewSales');
   const user = useCurrentUser();
   const info = useDevice((s) => s.info);
   const baseUrl = useDevice((s) => s.baseUrl);
+  const manualDrawer = useDrawerStatus((s) => s.bySale.manual);
+  const canOpenDrawer = Boolean(info?.settings?.cashDrawer?.enabled && user
+    && (user.permissions.includes('*') || user.permissions.includes('pos.sales.create')));
   const sync = useSyncStatus();
   const badge = useSyncBadge();
   const sales = useLedger((s) => s.sales);
@@ -145,12 +149,12 @@ export default function More() {
             <Button title="Lock" size="sm" variant="secondary" icon="lock-closed-outline" onPress={lock} testID="lock" />
           </Row>
         </Card>
-        <AttendanceCard />
 
         <Row style={{ marginTop: space.sm }} gap={space.sm}>
           <Button title="Barcode labels" icon="pricetags-outline" variant="secondary" onPress={() => router.push('/labels')} style={{ flex: 1 }} testID="open-labels" />
           <Button title="Warranty check" icon="shield-checkmark-outline" variant="secondary" onPress={() => router.push('/warranty')} style={{ flex: 1 }} testID="open-warranty" />
         </Row>
+        {canChallans ? <Button title="Delivery challans" icon="cube-outline" variant="secondary" onPress={() => router.push('/challans')} style={{ marginTop: space.sm }} testID="open-challans" /> : null}
 
         <SectionTitle>Today on this phone</SectionTitle>
         <Row gap={space.sm}>
@@ -167,6 +171,21 @@ export default function More() {
           <KeyValue label="GST collected" value={formatMoney(summary.gst)} muted />
           <Divider />
           <KeyValue label="Expected cash in drawer" value={formatMoney(summary.cashInDrawer)} bold />
+          {canOpenDrawer && user ? (
+            <>
+              <Button
+                title={manualDrawer?.state === 'opening' ? 'Opening…' : 'Open cash drawer'}
+                icon="cash-outline"
+                variant="secondary"
+                disabled={manualDrawer?.state === 'opening'}
+                onPress={() => void openCashDrawer('manual', { userId: user.userId, reason: 'manual' })}
+                style={{ marginTop: space.sm }}
+                testID="open-drawer"
+              />
+              {manualDrawer?.state === 'opened' ? <Text style={{ color: colors.success, fontSize: font.xs, marginTop: 4 }}>Drawer opened (recorded in ERP).</Text> : null}
+              {manualDrawer?.state === 'failed' ? <Text style={{ color: colors.danger, fontSize: font.xs, marginTop: 4 }}>{manualDrawer.error}</Text> : null}
+            </>
+          ) : null}
         </Card>
 
         <SectionTitle>Billing</SectionTitle>

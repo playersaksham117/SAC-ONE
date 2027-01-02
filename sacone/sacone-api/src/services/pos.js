@@ -5,6 +5,7 @@ import { generateId, nowIso } from '../core/utils.js';
 import { MOVEMENT_TYPES } from '../core/inventory-constants.js';
 import { financialYearOf } from '../core/financial-year.js';
 import { customerPoFrom } from '../core/customer-po.js';
+import { assertCustomerPoFree, refKey } from '../core/duplicate-refs.js';
 import { getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService, isFirmAdmin } from './index.js';
@@ -131,6 +132,7 @@ export function calculateCartTotals(rawItems, invoiceDiscount = 0, { companyStat
       productName: line.productName,
       sku: line.sku,
       hsnCode: line.hsnCode,
+      unitAbbreviation: line.unitAbbreviation ?? null,
       quantity: line.quantity,
       unitPrice: line.unitPrice,
       discountAmount: line.discountAmount,
@@ -238,6 +240,13 @@ export function labelPrintSettings() {
   };
 }
 
+/** Terms printed on a quotation that has none of its own (Settings → Invoice printing), one per line. */
+export function defaultQuotationTerms() {
+  const value = (key) => String(settingsRepo.get(key)?.value || '').trim();
+  return value('quotation.terms') || value('invoice.terms')
+    || 'Prices are valid until the date shown above.\nThis is a quotation, not a tax invoice.';
+}
+
 export function invoicePrintSettings({ withImage = true } = {}) {
   const get = (key, fallback = '') => {
     const value = settingsRepo.get(key)?.value;
@@ -256,6 +265,7 @@ export function invoicePrintSettings({ withImage = true } = {}) {
     printUpiQr: settingsRepo.getBoolean('invoice.upi_qr_print', true),
     posUpiQr: settingsRepo.getBoolean('pos.upi_qr_screen', true),
     terms: get('invoice.terms'),
+    quotationTerms: defaultQuotationTerms(),
     declaration: get('invoice.declaration', 'Certified that the particulars given above are true and correct.'),
     signStamp: signStampForPrint({ withImage }),
   };
@@ -275,6 +285,8 @@ function lineDetailOf(it) {
   const out = {};
   if (it?.batchNumber !== undefined) out.batchNumber = cleanBatch(it.batchNumber);
   if (it?.description != null) out.description = String(it.description).replace(/\s+/g, ' ').trim().slice(0, 500);
+  // print this line by its SKU only (name left off the printed bill)
+  if (it?.skuOnly !== undefined && it?.skuOnly !== null) out.skuOnly = it.skuOnly === true || it.skuOnly === 1 || it.skuOnly === 'true';
   if (it?.costAmount !== undefined && it?.costAmount !== '') {
     if (it.costAmount === null) out.costAmount = null;
     else {
@@ -301,7 +313,8 @@ export class SettingsService {
   list(actor) {
     authService.checkPermission(actor.permissions, 'core.system_settings.view');
     // Images are large; they come from GET /api/settings/invoice instead.
-    return settingsRepo.getAll().filter((s) => !IMAGE_SETTING_KEYS.has(s.key));
+    // Secrets (e.g. the attendance check-in code key) never leave the server.
+    return settingsRepo.getAll().filter((s) => !IMAGE_SETTING_KEYS.has(s.key) && !s.key.endsWith('_secret'));
   }
 
   /** Upload / remove the firm's signature and stamp, and switch printing them on bills. */
@@ -343,6 +356,7 @@ export class SettingsService {
   update(key, value, actor, req) {
     authService.checkPermission(actor.permissions, 'core.system_settings.edit');
     if (IMAGE_SETTING_KEYS.has(key)) throw new AppError('Upload the signature or stamp from Settings → Signature & stamp', 400);
+    if (String(key).endsWith('_secret')) throw new AppError('This setting cannot be changed here', 400);
     const updated = settingsRepo.upsert(key, value, null, actor.user.id);
     auditRepo.create({
       userId: actor.user.id,
@@ -658,11 +672,9 @@ export class PosService {
     }
 
     const isAllCash = normalizedPayments.every((p) => p.method !== 'credit');
-    // Quick Bill: walk-in or unregistered (no GSTIN) customer, own number series; a GST invoice all the same (B2C).
+    // Quick Bill: own number series; a GST invoice all the same (B2C). Allowed for a customer with a
+    // GSTIN too: the firm admin can convert it to a GST invoice later (Sales → Invoices → GST invoice).
     const quick = data.series === 'quick' || data.series === 'quick_bill';
-    if (quick && !customer.isWalkIn && String(customer.gstNumber || '').trim()) {
-      throw new AppError(`${customer.name} has a GSTIN: bill them on a GST invoice, not a Quick Bill.`, 400, 'QUICK_BILL_B2B');
-    }
     const docType = quick ? 'quick_bill' : isAllCash && amountCredit <= 0 ? 'cash_invoice' : 'tax_invoice';
     let invoiceNumber = data.invoiceNumber;
     let firmId = company?.id || null;
@@ -677,6 +689,9 @@ export class PosService {
     }
 
     const customerPo = customerPoFrom(data);
+    // One invoice per customer PO (a bill already made on a phone is still taken in on sync,
+    // and an edit that keeps the invoice's own PO is not held up by an older duplicate).
+    if (!offlineSync && !options.samePo) assertCustomerPoFree(customerId, customerPo.number);
     const transport = transportFrom(data.transport);
     const shipTo = shipToFrom(data.shipTo);
     const itemIds = totals.items.map(() => generateId());
@@ -813,14 +828,18 @@ export class PosService {
     }
   }
 
-  #editableSale(id, verb) {
+  /**
+   * `allowReceipts`: an edit keeps the customer receipts set against the bill (they move to the
+   * corrected bill); a delete still needs them removed first.
+   */
+  #editableSale(id, verb, { allowReceipts = false } = {}) {
     const sale = saleRepo.findById(id);
     if (!sale) throw new AppError('Sale not found', 404);
     if (sale.status === 'voided') throw new AppError('This invoice is already deleted', 400);
     if (sale.status !== 'completed') {
       throw new AppError(`This invoice has returns; it cannot be ${verb}. Handle it with a return instead.`, 400, 'SALE_HAS_RETURNS');
     }
-    if (saleRepo.receiptAllocationCount(id) > 0) {
+    if (!allowReceipts && saleRepo.receiptAllocationCount(id) > 0) {
       throw new AppError(`A customer receipt is allocated to this invoice; remove that allocation before it can be ${verb}.`, 400, 'SALE_HAS_RECEIPTS');
     }
     if (saleRepo.commissionPaid(id) > 0) {
@@ -885,11 +904,54 @@ export class PosService {
     return saleRepo.findById(saleId).items.find((i) => i.id === itemId);
   }
 
-  editSale(id, data = {}, actor, req) {
-    this.#assertOwner(actor, 'edit');
-    const old = this.#editableSale(id, 'edited');
+  /**
+   * Quick Bill → GST invoice (firm admin): the Quick Bill is cancelled and a GST invoice is made
+   * from it — same items, prices, payments and date, the next number of the GST invoice series,
+   * the customer as given (the registered customer, with GSTIN). Receipts set against the Quick
+   * Bill move to the invoice. data: { customerId?, billDate? (blank = the Quick Bill's date) }.
+   */
+  convertQuickBill(id, data = {}, actor, req) {
+    const old = saleRepo.findById(id);
+    if (!old) throw new AppError('Sale not found', 404);
+    if (old.documentType !== 'quick_bill') throw new AppError(`${old.invoiceNumber} is not a Quick Bill`, 400, 'NOT_QUICK_BILL');
+    const paid = (old.payments || []).filter((p) => p.method !== 'credit');
+    const methods = [...new Set(paid.map((p) => p.method))];
+    const sameTotal = !data.customerId || data.customerId === old.customerId;
+    return this.editSale(id, {
+      customerId: data.customerId || old.customerId,
+      items: (old.items || []).map((i) => ({
+        productId: i.productId,
+        hsnCode: i.hsnCode || undefined,
+        quantity: i.quantity,
+        unitPrice: i.unitPrice,
+        discountAmount: i.discountAmount || 0,
+      })),
+      invoiceDiscount: old.invoiceDiscount || 0,
+      // one way of paying: the amount paid, the rest on credit; several ways: as they were
+      ...(methods.length > 1 && sameTotal
+        ? { payments: old.payments.map((p) => ({ method: p.method, amount: p.amount, paymentAccountId: p.paymentAccountId || undefined, reference: p.reference || undefined })) }
+        : { paymentMethod: methods[0] || 'credit', amountReceived: Math.round(paid.reduce((t, p) => t + Number(p.amount || 0), 0) * 100) / 100, paymentAccountId: paid[0]?.paymentAccountId || undefined }),
+      ...(data.billDate ? { billDate: data.billDate } : {}),
+    }, actor, req, { convert: true });
+  }
+
+  editSale(id, data = {}, actor, req, { convert = false } = {}) {
+    this.#assertOwner(actor, 'edit'); // converting a Quick Bill is an edit of it
+    const old = this.#editableSale(id, convert ? 'converted' : 'edited', { allowReceipts: true });
     if (!Array.isArray(data.items) || !data.items.length) throw new AppError('An invoice needs at least one item', 400);
     const customerId = data.customerId ?? old.customerId;
+    // Customer receipts set against this bill move to the corrected bill; a posted one keeps its
+    // money there (so the bill must keep at least that much on credit / on account).
+    const db = getDatabase();
+    const allocs = db.prepare(`
+      SELECT a.id, a.allocated_amount AS amount, r.status, r.voucher_number AS voucher
+      FROM customer_receipt_allocations a JOIN customer_receipts r ON r.id = a.receipt_id
+      WHERE a.document_type = 'sales_invoice' AND a.document_id = ? AND r.status != 'cancelled'`).all(id);
+    const receivedByReceipt = Math.round(allocs.filter((a) => a.status === 'posted').reduce((t, a) => t + Number(a.amount), 0) * 100) / 100;
+    const vouchers = [...new Set(allocs.map((a) => a.voucher))].join(', ');
+    if (allocs.length && customerId !== old.customerId) {
+      throw new AppError(`Customer receipt ${vouchers} is set against this invoice; it cannot move to another customer. Change the receipt first.`, 400, 'SALE_HAS_RECEIPTS');
+    }
     const invoiceDiscount = data.invoiceDiscount ?? old.invoiceDiscount;
 
     // Either explicit payments, or one method + amount received (the rest goes on credit).
@@ -908,12 +970,16 @@ export class PosService {
 
     // A SAC-POS bill synced before phone bills took the firm series still carries the phone's
     // number (DEVICE-S261021-0001): saving it gives it the firm's invoice number for its date.
-    const renumber = Boolean(old.terminalRef) && old.terminalRef === old.invoiceNumber;
+    // a converted Quick Bill takes the next GST invoice number
+    const renumber = convert || (Boolean(old.terminalRef) && old.terminalRef === old.invoiceNumber);
     const updated = getDatabase().transaction(() => {
-      this.#reverseSale(old, 'Edited invoice', actor, req);
+      this.#reverseSale(old, convert ? 'Quick Bill converted to GST invoice' : 'Edited invoice', actor, req);
       saleRepo.markVoided(id, {
-        note: `Edited by ${actor.user.fullName} on ${new Date().toLocaleString('en-IN')}; replaced by the corrected ${renumber ? 'invoice (firm series number)' : old.invoiceNumber}`,
-        newInvoiceNumber: saleRepo.editedCopyNumber(old.invoiceNumber),
+        note: convert
+          ? `Converted to a GST invoice by ${actor.user.fullName} on ${new Date().toLocaleString('en-IN')}`
+          : `Edited by ${actor.user.fullName} on ${new Date().toLocaleString('en-IN')}; replaced by the corrected ${renumber ? 'invoice (firm series number)' : old.invoiceNumber}`,
+        // a converted Quick Bill keeps its own number (the Quick Bill series stays unbroken)
+        newInvoiceNumber: convert ? null : saleRepo.editedCopyNumber(old.invoiceNumber),
       });
       // Serial numbers stay with the edited lines unless the edit sends new ones.
       const oldSerials = new Map((old.items || []).filter((i) => i.serialNumbers?.length).map((i) => [i.productId, i.serialNumbers]));
@@ -930,6 +996,7 @@ export class PosService {
             ...withSerials,
             batchNumber: it.batchNumber !== undefined ? it.batchNumber : prev?.batchNumber ?? undefined,
             description: it.description !== undefined ? it.description : prev?.shortDescription ?? undefined,
+            skuOnly: it.skuOnly !== undefined ? it.skuOnly : prev?.skuOnly ? true : undefined,
             costAmount: it.costAmount !== undefined ? it.costAmount : prev?.costAmount ?? undefined,
           };
         }),
@@ -946,16 +1013,34 @@ export class PosService {
         // the credit due date stays unless the edit sends a new one
         dueDate: data.dueDate !== undefined ? data.dueDate : old.dueDate,
         // a Quick Bill stays in its series
-        series: old.documentType === 'quick_bill' ? 'quick' : undefined,
+        series: old.documentType === 'quick_bill' && !convert ? 'quick' : undefined,
         // Transport and Ship-to stay with the invoice unless the edit sends new ones.
         transport: data.transport !== undefined ? data.transport : old.transport,
         shipTo: data.shipTo !== undefined ? data.shipTo : old.shipTo,
-      }, actor, req, { completedAt: old.completedAt || old.createdAt });
+      }, actor, req, {
+        completedAt: old.completedAt || old.createdAt,
+        samePo: customerId === old.customerId && refKey(customerPoFrom(data, old).number) === refKey(old.customerPoNumber),
+      });
+      if (convert) db.prepare("UPDATE pos_sales SET notes = TRIM(COALESCE(notes, '') || ' → ' || ?) WHERE id = ?").run(created.invoiceNumber, id);
       // A new bill date (admin) moves the invoice; otherwise it keeps its original date.
       saleRepo.restoreOrigin(created.id, { createdAt: data.billDate && created.completedAt.slice(0, 10) !== String(old.completedAt || old.createdAt).slice(0, 10) ? created.completedAt : old.createdAt, createdBy: old.createdBy });
+      if (allocs.length) {
+        if (Number(created.amountCredit || 0) + 0.01 < receivedByReceipt) {
+          throw new AppError(`₹${receivedByReceipt.toFixed(2)} was received against this invoice by receipt ${vouchers}. Keep at least that much on credit (on account) in the corrected invoice, or change the receipt first.`, 400, 'SALE_HAS_RECEIPTS');
+        }
+        db.prepare("UPDATE customer_receipt_allocations SET document_id = ? WHERE document_type = 'sales_invoice' AND document_id = ?").run(created.id, id);
+        if (receivedByReceipt > 0) {
+          // the receipt already lowered the customer's balance when it was posted
+          repos.customerReceipts.applyInvoiceAllocation(created.id, receivedByReceipt);
+          customerRepo.adjustOutstanding(customerId, -receivedByReceipt);
+        }
+      }
       return created;
     })();
 
+    if (allocs.length) {
+      try { commissionService.refreshForSalePayment(updated.id, actor, req); } catch (err) { console.error('Commission refresh after edit failed:', err.message); }
+    }
     auditRepo.create({
       userId: actor.user.id, userName: actor.user.fullName,
       action: 'update', module: 'pos', recordType: 'pos_sale', recordId: updated.id,

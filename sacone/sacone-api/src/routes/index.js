@@ -1,10 +1,11 @@
 import { posPins } from '../services/pos-pins.js';
-import { ownerKeyService } from '../services/owner-key.js';
+import { ownerKeyService, ownerOpenAccess } from '../services/owner-key.js';
 import { Router } from 'express';
 import { asyncHandler, sendSuccess } from '../core/http.js';
 import { authenticate } from '../middleware/auth.js';
 import { firmService } from '../services/firms.js';
 import { signInLimit } from '../core/login-guard.js';
+import { clearSessionCookie, deliverSession, webApp } from '../core/session-cookie.js';
 
 const signedIn = () => authenticate(true, { firm: 'optional' });
 import {
@@ -20,16 +21,21 @@ const router = Router();
 router.post('/login', signInLimit, asyncHandler(async (req, res) => {
   const { email, password, firmId, financialYear } = req.body || {};
   const result = await authService.login(email, password, req, { firmId, financialYear });
-  sendSuccess(res, result);
+  sendSuccess(res, deliverSession(req, res, result));
 }));
+
+// SACONE Owner: does it open with no sign-in (owner books only)? Public: only on / off.
+router.get('/owner-open', (_req, res) => sendSuccess(res, { open: ownerOpenAccess() }));
 
 // SACONE Owner: private owner key → a group-owner session (no ERP login).
 router.post('/owner-key', signInLimit, asyncHandler(async (req, res) => {
-  sendSuccess(res, ownerKeyService.signIn(req.body?.key, req));
+  sendSuccess(res, deliverSession(req, res, ownerKeyService.signIn(req.body?.key, req)));
 }));
 
 router.post('/logout', signedIn(), asyncHandler(async (req, res) => {
   const result = authService.logout(req.token, req);
+  const app = webApp(req);
+  if (app) clearSessionCookie(req, res, app);
   sendSuccess(res, result);
 }));
 

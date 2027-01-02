@@ -1,17 +1,22 @@
 import { AppError } from '../core/http.js';
 import { runWithFirm } from '../database/context.js';
 import { authService } from '../services/index.js';
+import { cookieToken } from '../core/session-cookie.js';
 
 const PASSWORD_CHANGE_PATHS = new Set([
   '/api/auth/me', '/api/auth/me/password', '/api/auth/logout', '/api/auth/firms', '/api/auth/select-firm', '/api/events',
 ]);
 
+/**
+ * Session token of a request: `Authorization: Bearer` (SAC-POS, scripts), `X-Session-Token`, or the
+ * web apps' httpOnly cookie — the cookie only alongside `X-Sacone-App` (CSRF guard, see session-cookie.js).
+ */
 export function extractToken(req) {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) {
     return authHeader.slice(7);
   }
-  return req.headers['x-session-token'] || null;
+  return req.headers['x-session-token'] || cookieToken(req) || null;
 }
 
 /**

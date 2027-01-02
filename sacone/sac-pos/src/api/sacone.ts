@@ -20,6 +20,64 @@ export interface CompanyInfo {
   phone?: string | null;
 }
 
+/** Delivery challan (goods out without a sale: on approval, job work, sample); made in the ERP or here. */
+/** Ageing buckets: days past the due date (no due date: the bill date). */
+export type AgeingBucket = 'current' | '1-30' | '31-60' | '61-90' | '91-180' | '180+';
+/** One customer's open bills by age, as the ERP statement shows them (as of today). */
+export interface CustomerAgeing {
+  asOf: string;
+  buckets: { key: AgeingBucket; amount: number; count: number }[];
+  total: number;
+  overdueTotal: number;
+  oldestDaysOverdue: number;
+  items: { id: string; number: string; date: string; dueDate: string | null; amount: number; paid: number; due: number; daysOverdue: number; bucket: AgeingBucket }[];
+  firmName: string;
+}
+/** Every customer's dues in short, by customer id. */
+export interface CustomersAgeing {
+  asOf: string;
+  customers: Record<string, { total: number; overdue: number; oldestDaysOverdue: number; bills: number; buckets: Record<AgeingBucket, number> }>;
+}
+export type ReminderTone = 'friendly' | 'firm' | 'final';
+
+export type ChallanPurpose = 'approval' | 'job_work' | 'sample' | 'other';
+export type ChallanStatus = 'open' | 'returned' | 'invoiced' | 'kept' | 'cancelled';
+export interface DeliveryChallan {
+  id: string;
+  challanNumber: string;
+  challanDate: string;
+  purpose: ChallanPurpose;
+  purposeLabel: string;
+  customerId: string | null;
+  partyName: string;
+  partyAddress: string | null;
+  partyGstin: string | null;
+  partyPhone: string | null;
+  warehouseName: string | null;
+  status: ChallanStatus;
+  closedAt: string | null;
+  closeNote: string | null;
+  invoiceNumber: string | null;
+  vehicleNumber: string | null;
+  notes: string | null;
+  totalValue: number;
+  totalQuantity: number;
+  createdByName: string | null;
+  createdAt: string;
+  items: { productId: string; productName: string; sku: string | null; hsnCode: string | null; quantity: number; unit: string | null; rate: number; value: number; description: string | null }[];
+}
+export interface NewChallan {
+  userId: string;
+  purpose: ChallanPurpose;
+  customerId?: string | null;
+  partyName?: string;
+  partyPhone?: string;
+  partyAddress?: string;
+  vehicleNumber?: string;
+  notes?: string;
+  items: { productId: string; quantity: number; rate: number; description?: string | null }[];
+}
+
 export interface PingResult {
   message: string;
   serverTime: string;
@@ -30,6 +88,8 @@ export interface PingResult {
     invoicePrefix: string; allowNegativeStock: boolean;
     invoice?: {
       layout?: 'classic' | 'modern'; copyLabel?: string; bankDetails?: string; terms?: string; declaration?: string;
+      /** Usual terms on a quotation (one per line); older servers send none. */
+      quotationTerms?: string;
       /** The terminal's bank (else the firm's default) for "Our Bankers" and the UPI pay QR. */
       bank?: PayBank | null;
       /** Settings → Invoice printing → UPI QR for Quick Bills (null = same as bank). */
@@ -46,7 +106,20 @@ export interface PingResult {
     shipToAddresses?: { firmId: string; name: string; address: string; city: string; state: string; stateCode: string; gstin: string; phone: string }[];
     /** ERP → Settings → Barcode labels (default size, details on each label, footer). */
     labels?: { size?: string | null; fields?: string | null; footer?: string | null; businessName?: string };
+    /** Cash drawer on the receipt printer at the SACONE PC (older servers send none). */
+    cashDrawer?: { enabled: boolean; autoOpen: boolean; countNotes: boolean };
   };
+}
+
+export interface CashDrawerOpen {
+  userId: string;
+  reason: 'sale' | 'manual';
+  billRef?: string;
+  cashAmount?: number;
+  tendered?: number;
+  change?: number;
+  received?: Record<string, number>;
+  changeNotes?: Record<string, number>;
 }
 
 export interface LoginResult {
@@ -115,12 +188,6 @@ export interface BatchInfo {
 /** A registered batch of a product, to pick on a bill line. */
 export interface ProductBatch { batchNumber: string; received: number; sold: number; balance: number; firstReceived: string | null }
 
-/** Today's attendance row for a staff member (times are ISO; inTime / outTime are IST 'HH:MM'). */
-export interface AttendanceToday {
-  status: 'present' | 'half_day' | 'absent' | 'leave' | 'holiday' | 'week_off';
-  checkIn: string | null; checkOut: string | null; inTime: string | null; outTime: string | null;
-  minutes: number; late: boolean; source: string;
-}
 
 /** Long-poll result: `changed` once data this terminal pulls was written on the server. */
 export interface ChangeFeed {
@@ -205,11 +272,9 @@ export const sync = {
   upiQr: (c: DeviceConfig, series?: 'quick') =>
     request<{ accountId: string | null; version: string | null; image: string | null }>(c.baseUrl, '/api/v1/sync/upi-qr', { headers: deviceHeaders(c), timeoutMs: 30000, query: series ? { series } : undefined }),
 
-  /** Check in / out (or read today) for a staff member; the server takes the time. */
-  attendance: (c: DeviceConfig, userId: string, action: 'status' | 'in' | 'out') =>
-    request<{ today: AttendanceToday | null; date: string }>(c.baseUrl, '/api/v1/sync/attendance', {
-      method: 'POST', body: { userId, action }, headers: deviceHeaders(c),
-    }),
+  /** Open the cash drawer on the receipt printer at the SACONE PC; 'sale' carries the counted cash. */
+  openCashDrawer: (c: DeviceConfig, body: CashDrawerOpen) =>
+    request<{ opened: boolean; id: string }>(c.baseUrl, '/api/v1/sync/cash-drawer/open', { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 20000 }),
 
   /** Registered batches of a product (received on purchase bills), for the batch box on a bill line. */
   batches: (c: DeviceConfig, productId: string) =>
@@ -240,6 +305,26 @@ export const sync = {
     request<{ sales: (ServerSale & { source: 'erp' | 'terminal' | 'this_terminal'; phoneRef?: string | null; createdBy: string | null })[] | null; quotations: ServerQuotation[] | null }>(
       c.baseUrl, '/api/v1/sync/documents', { query: { userId, days: 30 }, headers: deviceHeaders(c), timeoutMs: 60000 },
     ),
+
+  /** Delivery challans (online only: the ERP numbers them and takes the stock out at once). */
+  challans: (c: DeviceConfig, userId: string, q: { status?: string; search?: string } = {}) =>
+    request<{ items: DeliveryChallan[]; total: number }>(c.baseUrl, '/api/v1/sync/challans', { query: { userId, ...q }, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  challan: (c: DeviceConfig, userId: string, id: string) =>
+    request<DeliveryChallan>(c.baseUrl, `/api/v1/sync/challans/${encodeURIComponent(id)}`, { query: { userId }, headers: deviceHeaders(c) }),
+  createChallan: (c: DeviceConfig, body: NewChallan) =>
+    request<DeliveryChallan>(c.baseUrl, '/api/v1/sync/challans', { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  /** Close: returned (stock back), invoiced (billed on SAC-POS; give the bill number), kept, or cancelled. */
+  closeChallan: (c: DeviceConfig, id: string, body: { userId: string; as: 'returned' | 'invoiced' | 'kept' | 'cancelled'; invoiceNumber?: string; note?: string }) =>
+    request<DeliveryChallan>(c.baseUrl, `/api/v1/sync/challans/${encodeURIComponent(id)}/close`, { method: 'POST', body, headers: deviceHeaders(c), timeoutMs: 30000 }),
+
+  /** Customer dues by age (online only; staff who may collect payments or see sales). */
+  customerAgeing: (c: DeviceConfig, userId: string, customerId: string) =>
+    request<CustomerAgeing>(c.baseUrl, `/api/v1/sync/customers/${encodeURIComponent(customerId)}/ageing`, { query: { userId }, headers: deviceHeaders(c), timeoutMs: 20000 }),
+  customersAgeing: (c: DeviceConfig, userId: string) =>
+    request<CustomersAgeing>(c.baseUrl, '/api/v1/sync/customers/ageing', { query: { userId }, headers: deviceHeaders(c), timeoutMs: 30000 }),
+  /** Notes a sent payment reminder on the customer's CRM timeline (and a follow-up), when the staff may. */
+  logReminder: (c: DeviceConfig, customerId: string, body: { userId: string; channel: 'whatsapp' | 'sms' | 'share'; tone: ReminderTone; amount: number; followUpDate?: string }) =>
+    request<{ logged: boolean; followUp: string | null }>(c.baseUrl, `/api/v1/sync/customers/${encodeURIComponent(customerId)}/reminder`, { method: 'POST', body, headers: deviceHeaders(c) }),
 
   /** The newest SAC-POS app on the shop server (null when it has none yet). */
   appLatest: (c: DeviceConfig) =>

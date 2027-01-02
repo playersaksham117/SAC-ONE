@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { drawerSettings, openCashDrawer } from '../lib/cashDrawer';
 import { DENOMINATIONS, notesTotal, suggestChange, type NoteCounts } from '../domain/cash';
 import { formatMoney, round2 } from '../domain/money';
 import { readCustomerPo, todayPoText } from '../domain/po';
@@ -87,7 +88,8 @@ export default function Checkout() {
   const [split, setSplit] = useState(false);
   const [rows, setRows] = useState<Row_[]>([{ method: 'cash', amount: due.toFixed(2), reference: '' }]);
   const [tendered, setTendered] = useState('');
-  const [drawerOn, setDrawerOn] = useState(false);
+  // ERP → Settings → POS Devices & Sync → Cash drawer: count notes for cash bills (on by default)
+  const [drawerOn, setDrawerOn] = useState(() => Boolean(useDevice.getState().info?.settings?.cashDrawer?.countNotes));
   const [received, setReceived] = useState<NoteCounts>({});
   const [changeCounts, setChangeCounts] = useState<NoteCounts | null>(null); // null = suggested
   const [busy, setBusy] = useState(false);
@@ -154,7 +156,7 @@ export default function Checkout() {
     if (receivedTotal < cashPart - 0.001) drawerErrors.push(`Notes received (${formatMoney(receivedTotal)}) are less than the cash due (${formatMoney(cashPart)})`);
     else if (changeNotes !== changeNeeded) drawerErrors.push(`Change notes add up to ${formatMoney(changeNotes)}; give ${formatMoney(changeNeeded)}`);
   }
-  const blocked = quickB2b || check.errors.length > 0 || drawerErrors.length > 0 || Boolean(poCheck.error)
+  const blocked = check.errors.length > 0 || drawerErrors.length > 0 || Boolean(poCheck.error)
     || Boolean(transportCheck.error) || Boolean(shipCheck.error) || Boolean(isAdmin && billDateError);
 
   const choose = (method: PaymentMethod) => {
@@ -180,6 +182,14 @@ export default function Checkout() {
         dueDate: payments.some((p) => p.method === 'credit') ? dueDate : null,
       });
       done.current = true;
+      // Cash drawer on the receipt printer: open it now for a bill paid (partly) in cash.
+      if (cashPart > 0 && drawerSettings()?.autoOpen) {
+        const counted = drawerOn ? { received, changeNotes: change > 0 ? changeShown : {} } : {};
+        void openCashDrawer(sale.id, {
+          userId: sale.userId, reason: 'sale', billRef: sale.number, cashAmount: cashPart,
+          tendered: effectiveTendered || undefined, change: change > 0 ? change : undefined, ...counted,
+        });
+      }
       // close the cart and this payment screen for good, then show the finished bill over Sell
       router.dismissTo('/sell');
       router.push({ pathname: '/sale/[id]', params: { id: sale.id, done: '1' } });
@@ -473,7 +483,7 @@ export default function Checkout() {
       <Header title={quickBill ? 'Payment · Quick Bill' : 'Payment'} subtitle={customer ? customer.name : 'Walk-in customer'} onBack={() => goBack()} />
       {quickB2b ? (
         <View style={{ paddingHorizontal: space.lg }}>
-          <Banner tone="danger" title="Quick Bill is for walk-in / unregistered customers" messages={[`${customer?.name} has a GSTIN. Switch to GST Bill on the Sell screen, or remove the customer.`]} />
+          <Banner tone="warning" title="Quick Bill for a registered customer" messages={[`${customer?.name} has a GSTIN. The Quick Bill is a B2C bill (no input credit for them); it can be converted to a GST invoice later in SACONE ERP (Sales → Invoices → GST invoice).`]} />
         </View>
       ) : null}
       {wide ? (

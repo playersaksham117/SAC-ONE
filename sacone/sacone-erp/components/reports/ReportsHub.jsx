@@ -37,10 +37,12 @@ const REPORT_LINKS = [
   },
   {
     id: 'gst',
-    title: 'GST & Tax Reports',
-    description: 'GSTR summaries, HSN-wise sales, input tax credit.',
+    title: 'GST Returns',
+    description: 'GSTR-1, GSTR-3B, HSN summary, input tax credit, GSTR-2B match, JSON for the GST portal.',
+    href: '/business/gst',
     icon: '🧾',
-    comingSoon: true,
+    permission: 'finance.gst_returns.view',
+    hint: 'Open GST Returns',
   },
 ];
 

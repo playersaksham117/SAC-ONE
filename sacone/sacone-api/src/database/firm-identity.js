@@ -1,4 +1,4 @@
-import { DEFAULT_ROLES } from '../core/constants.js';
+import { DEFAULT_ROLES, viewOnlyKeys } from '../core/constants.js';
 import { generateId, nowIso } from '../core/utils.js';
 
 /**
@@ -9,6 +9,15 @@ import { generateId, nowIso } from '../core/utils.js';
 
 export const GROUP_OWNER = 'owner_admin';
 export const FIRM_ADMIN = 'firm_admin';
+/** Employees who use only the SACONE Staff app (drivers, helpers): their own attendance, leave, payslips. */
+export const STAFF_APP = 'staff_app';
+/**
+ * Employees with no login at all (attendance marked for them, paid through payroll) still need a user
+ * record, since attendance and payroll are kept per user. Their login ID is a placeholder on this
+ * reserved domain with an unknown password, and sign-in refuses it outright.
+ */
+export const NO_LOGIN_DOMAIN = 'nologin.sacone.invalid';
+export const isNoLoginEmail = (email) => String(email || '').toLowerCase().endsWith(`@${NO_LOGIN_DOMAIN}`);
 const FIRM_ROLES = DEFAULT_ROLES.filter((r) => !r.groupLevel);
 
 /** system_settings key holding the defaults last applied to a built-in role (see setup). */
@@ -18,7 +27,7 @@ export function roleDefaultsKey(role) {
 
 function defaultKeysFor(roleDef, allPermissions) {
   if (roleDef.allPermissions) return allPermissions.map((p) => p.permission_key);
-  if (roleDef.viewOnly) return allPermissions.filter((p) => p.action === 'view').map((p) => p.permission_key);
+  if (roleDef.viewOnly) return viewOnlyKeys(roleDef, allPermissions);
   const known = new Set(allPermissions.map((p) => p.permission_key));
   return (roleDef.permissionKeys || []).filter((k) => known.has(k));
 }

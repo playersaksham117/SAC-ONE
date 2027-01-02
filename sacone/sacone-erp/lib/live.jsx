@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { getApiBase, getToken } from './api';
+import { apiFetch } from './api';
 
 /**
  * Real-time data. One stream per browser tab reads GET /api/events (Server-Sent Events)
@@ -42,17 +42,16 @@ function handleBlock(block, state) {
   } else if (event === 'change') {
     try { emit(JSON.parse(data)); } catch { /* ignore malformed */ }
   }
-  // 'expired': the server closes the stream; the loop reconnects with the current token.
+  // 'expired': the server closes the stream; the loop reconnects with the current session cookie.
 }
 
 async function run(signal) {
   const state = { wasConnected: false };
   while (!signal.aborted) {
-    const token = getToken();
-    if (!token) break;
     try {
-      const res = await fetch(`${getApiBase()}/api/events`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+      // Session cookie + X-Sacone-App (apiFetch); no token in the URL or in page scripts.
+      const res = await apiFetch('/api/events', {
+        headers: { Accept: 'text/event-stream' },
         cache: 'no-store',
         signal,
       });
@@ -81,7 +80,7 @@ async function run(signal) {
 }
 
 function ensureConnected() {
-  if (controller || typeof window === 'undefined' || !getToken()) return;
+  if (controller || typeof window === 'undefined') return;
   controller = new AbortController();
   run(controller.signal);
 }

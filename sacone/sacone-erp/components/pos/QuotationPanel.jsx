@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiRequest, getApiBase, getToken } from '../../lib/api';
+import { apiFetch, apiRequest } from '../../lib/api';
 import { gstMinus } from '../../lib/gst-entry';
 import { Alert, Modal } from '../ui';
 import { openWhatsAppShare, openMailtoFallback } from '../../lib/document-share';
@@ -32,9 +32,7 @@ function buildSnapshot(customer, overrides = {}) {
 }
 
 async function fetchDocumentHtml(quotationId) {
-  const res = await fetch(`${getApiBase()}/api/pos/quotations/${quotationId}/document`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
-  });
+  const res = await apiFetch(`/api/pos/quotations/${quotationId}/document`);
   if (!res.ok) throw new Error('Failed to load document');
   return res.text();
 }

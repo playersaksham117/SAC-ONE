@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/auth-context';
 import { printHtml } from '../../lib/bill-document';
 import PageHeader, { Alert, LoadingState, Modal } from '../ui';
 import { ProductSelect } from '../common/ProductPicker';
+import CustomerPicker from '../common/CustomerPicker';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB') : '');
@@ -239,12 +240,9 @@ export default function DeliveryChallans() {
             </label>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
-            <label className="text-sm"><span className="label">Customer</span>
-              <select className="input-field" value={form.customerId} onChange={(e) => pickCustomer(e.target.value)}>
-                <option value="">— Someone else (type below) —</option>
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-              </select>
-            </label>
+            <div className="text-sm"><span className="label">Customer</span>
+              <CustomerPicker customers={customers} value={form.customerId} onChange={pickCustomer} emptyLabel="— Someone else (type below) —" />
+            </div>
             <label className="text-sm"><span className="label">Name *</span><input className="input-field" required value={form.partyName} onChange={(e) => setForm({ ...form, partyName: e.target.value })} /></label>
             <label className="text-sm md:col-span-2"><span className="label">Address</span><input className="input-field" value={form.partyAddress} onChange={(e) => setForm({ ...form, partyAddress: e.target.value })} /></label>
             <label className="text-sm"><span className="label">Mobile</span><input className="input-field" value={form.partyPhone} onChange={(e) => setForm({ ...form, partyPhone: e.target.value })} /></label>

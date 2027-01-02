@@ -1,7 +1,7 @@
-import { withFinancialYear } from '../database/context.js';
+import { currentFirmId, withFinancialYear } from '../database/context.js';
 import { AppError } from '../core/http.js';
 import { openingBalanceFor, openingBalancesOf } from './opening-balances.js';
-import { getDatabase } from '../database/connection.js';
+import { getCoreDatabase, getDatabase } from '../database/connection.js';
 import { repos } from '../repositories/index.js';
 import { authService } from './index.js';
 import {
@@ -46,6 +46,64 @@ function emptyAgeing() {
   return Object.fromEntries(AGEING_BUCKETS.map((k) => [k, { amount: 0, count: 0, items: [] }]));
 }
 
+/** The firm whose books these are (its name signs payment reminders). */
+function firmName() {
+  try {
+    const core = getCoreDatabase();
+    const id = currentFirmId();
+    const row = (id && core.prepare('SELECT name FROM firms WHERE id = ?').get(id))
+      || core.prepare('SELECT name FROM firms WHERE is_primary = 1 LIMIT 1').get();
+    return row?.name || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Ageing as of today for a statement: what is still open on each bill (and the opening balance),
+ * by days past its due date (no due date: the bill date). The whole balance, whatever dates the
+ * statement shows.
+ */
+function statementAgeing(outstanding, kind) {
+  const items = outstanding.items.map((i) => ({
+    id: i.id,
+    number: kind === 'customer' ? i.invoiceNumber : i.billNumber,
+    date: kind === 'customer' ? i.invoiceDate : i.billDate,
+    dueDate: i.dueDate || null,
+    amount: kind === 'customer' ? i.invoiceAmount : i.billAmount,
+    paid: i.paidAmount,
+    due: i.dueAmount,
+    daysOverdue: i.daysOverdue,
+    bucket: i.ageingBucket,
+  }));
+  return {
+    asOf: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10),
+    buckets: AGEING_BUCKETS.map((key) => ({ key, amount: outstanding.buckets[key].amount, count: outstanding.buckets[key].count })),
+    total: outstanding.total,
+    overdueTotal: outstanding.overdueTotal,
+    oldestDaysOverdue: items.reduce((m, i) => Math.max(m, i.daysOverdue), 0),
+    items,
+    firmName: firmName(),
+  };
+}
+
+/** Ageing without some bills (Quick Bills left out of a statement): buckets and totals again. */
+function withoutBills(ageing, ids) {
+  const items = ageing.items.filter((i) => !ids.has(i.id));
+  const buckets = ageing.buckets.map((b) => {
+    const mine = items.filter((i) => i.bucket === b.key);
+    return { ...b, amount: round2(mine.reduce((t, i) => t + i.due, 0)), count: mine.length };
+  });
+  return {
+    ...ageing,
+    items,
+    buckets,
+    total: round2(items.reduce((t, i) => t + i.due, 0)),
+    overdueTotal: round2(items.filter((i) => i.daysOverdue > 0).reduce((t, i) => t + i.due, 0)),
+    oldestDaysOverdue: items.reduce((m, i) => Math.max(m, i.daysOverdue), 0),
+  };
+}
+
 export class PartyStatementService {
   customerStatement(customerId, query, actor) {
     query = withFinancialYear(query);
@@ -65,21 +123,30 @@ export class PartyStatementService {
     let saleFilter = `customer_id = ? AND status != 'voided'`;
     if (firmId) { saleFilter += ' AND firm_id = ?'; saleParams.push(firmId); }
 
-    const sales = db.prepare(`
+    const allSales = db.prepare(`
       SELECT id, invoice_number, grand_total, amount_paid, amount_credit, payment_status, due_date,
-             COALESCE(completed_at, created_at) as txn_date, firm_id
+             COALESCE(completed_at, created_at) as txn_date, firm_id, COALESCE(document_type, '') AS document_type
       FROM pos_sales WHERE ${saleFilter}
       ORDER BY txn_date ASC
     `).all(...saleParams);
+    // Quick Bills: left out of the statement when the firm also bills this customer on GST
+    // invoices (quickBills=show puts them back; =hide leaves them out anyway).
+    const isQuick = (row) => row.document_type === 'quick_bill';
+    const quickRows = allSales.filter(isQuick);
+    const hasGstInvoices = allSales.some((r) => !isQuick(r));
+    const qbMode = query.quickBills === 'show' || query.quickBills === 'hide' ? query.quickBills : 'auto';
+    const hideQuick = quickRows.length > 0 && (qbMode === 'hide' || (qbMode === 'auto' && hasGstInvoices));
+    const quickIds = new Set(hideQuick ? quickRows.map((r) => r.id) : []);
+    const sales = allSales.filter((r) => !quickIds.has(r.id));
 
     const returns = db.prepare(`
       SELECT r.id, r.return_number, r.note_number, r.grand_total, r.refund_amount, r.refund_method,
-             r.created_at as txn_date, s.invoice_number
+             r.created_at as txn_date, s.invoice_number, r.sale_id
       FROM pos_sales_returns r
       LEFT JOIN pos_sales s ON s.id = r.sale_id
       WHERE r.customer_id = ? AND r.status = 'completed'
       ORDER BY r.created_at ASC
-    `).all(customerId);
+    `).all(customerId).filter((r) => !quickIds.has(r.sale_id));
 
     let receipts = [];
     try {
@@ -122,7 +189,7 @@ export class PartyStatementService {
       INNER JOIN pos_sales s ON s.id = p.sale_id
       WHERE s.customer_id = ? AND p.method != 'credit' AND s.status != 'voided'
       ORDER BY p.created_at ASC
-    `).all(customerId);
+    `).all(customerId).filter((p) => !quickIds.has(p.sale_id));
     for (const p of posPays) {
       lines.push({
         date: String(p.txn_date).slice(0, 10),
@@ -163,7 +230,16 @@ export class PartyStatementService {
     }
 
     const receiptNotes = unallocatedNotes(receipts, openingBalanceFor('customer', customerId));
-    for (const r of receipts) {
+    // money of a receipt set against a hidden Quick Bill is left out with that bill
+    const onQuick = new Map();
+    if (quickIds.size) {
+      for (const a of db.prepare(`SELECT receipt_id, document_id, allocated_amount FROM customer_receipt_allocations WHERE document_type = 'sales_invoice'`).all()) {
+        if (quickIds.has(a.document_id)) onQuick.set(a.receipt_id, round2((onQuick.get(a.receipt_id) || 0) + Number(a.allocated_amount)));
+      }
+    }
+    for (const r0 of receipts) {
+      const r = onQuick.has(r0.id) ? { ...r0, amount: round2(r0.amount - onQuick.get(r0.id)) } : r0;
+      if (onQuick.has(r0.id) && r.amount < 0.005) continue;
       const advanceNote = receiptNotes[r.id] || '';
       lines.push({
         date: String(r.txn_date).slice(0, 10),
@@ -238,9 +314,12 @@ export class PartyStatementService {
     }
 
     const closingBalance = balance;
-    const matchesLedger = !dateFrom && !dateTo && !typeFilter
+    const matchesLedger = !dateFrom && !dateTo && !typeFilter && !hideQuick
       ? Math.abs(closingBalance - round2(customer.outstandingBalance)) < 0.05
       : null;
+    const quickDue = round2(quickRows.reduce((t, r) => t + Number(r.amount_credit || 0), 0));
+    let ageing = statementAgeing(this.customerOutstanding({ customerId: customer.id }, actor), 'customer');
+    if (hideQuick) ageing = withoutBills(ageing, quickIds);
 
     return {
       partyType: 'customer',
@@ -250,9 +329,18 @@ export class PartyStatementService {
         name: customer.name,
         gstNumber: customer.gstNumber,
         phone: customer.phone,
+        email: customer.email || null,
         outstandingBalance: customer.outstandingBalance,
       },
-      filters: { dateFrom, dateTo, firmId, transactionType: typeFilter },
+      filters: { dateFrom, dateTo, firmId, transactionType: typeFilter, quickBills: qbMode },
+      // Quick Bills of this customer and whether this statement leaves them out
+      quickBills: {
+        count: quickRows.length,
+        total: round2(quickRows.reduce((t, r) => t + Number(r.grand_total || 0), 0)),
+        due: quickDue,
+        hidden: hideQuick,
+        hasGstInvoices,
+      },
       summary: {
         openingBalance: opening,
         totalSales,
@@ -265,6 +353,7 @@ export class PartyStatementService {
       lines: withBalance,
       closingBalance,
       matchesLedger,
+      ageing,
     };
   }
 
@@ -433,6 +522,7 @@ export class PartyStatementService {
         name: supplier.name,
         gstNumber: supplier.gstNumber,
         phone: supplier.phone,
+        email: supplier.email || null,
         outstandingPayable: supplier.outstandingPayable,
       },
       filters: { dateFrom, dateTo, transactionType: typeFilter },
@@ -448,6 +538,7 @@ export class PartyStatementService {
       lines: withBalance,
       closingBalance,
       matchesLedger,
+      ageing: statementAgeing(this.supplierOutstanding({ supplierId: supplier.id }, actor), 'supplier'),
     };
   }
 
@@ -607,8 +698,39 @@ export class PartyStatementService {
       l.credit || 0,
       l.balance || 0,
     ].map(escape).join(','));
-    return [headers.join(','), ...rows].join('\n');
+    const out = [headers.join(','), ...rows];
+    const ageing = statement.ageing;
+    if (ageing) {
+      out.push('', `Ageing as of ${ageing.asOf}`, ['Bucket', 'Bills', 'Amount'].join(','));
+      for (const b of ageing.buckets) out.push([b.key === 'current' ? 'Not due' : `${b.key} days`, b.count, b.amount].map(escape).join(','));
+      out.push(['Total', ageing.items.length, ageing.total].map(escape).join(','), ['Overdue', '', ageing.overdueTotal].map(escape).join(','));
+      out.push('', ['Bill', 'Date', 'Due date', 'Amount', 'Paid', 'Due', 'Days overdue'].join(','));
+      for (const i of ageing.items) out.push([i.number, i.date, i.dueDate || '', i.amount, i.paid, i.due, i.daysOverdue].map(escape).join(','));
+    }
+    return out.join('\n');
   }
 }
 
 export const partyStatementService = new PartyStatementService();
+
+/** One customer's ageing as on a statement (for SAC-POS). */
+export function customerAgeing(customerId, actor) {
+  return statementAgeing(partyStatementService.customerOutstanding({ customerId }, actor), 'customer');
+}
+
+/**
+ * Every customer's ageing in short (for the SAC-POS dues list): what is open, what is overdue,
+ * the oldest bill's days overdue and the amount per bucket.
+ */
+export function allCustomersAgeing(actor) {
+  const out = {};
+  for (const i of partyStatementService.customerOutstanding({}, actor).items) {
+    const c = out[i.customerId] || (out[i.customerId] = { total: 0, overdue: 0, oldestDaysOverdue: 0, bills: 0, buckets: Object.fromEntries(AGEING_BUCKETS.map((k) => [k, 0])) });
+    c.total = round2(c.total + i.dueAmount);
+    if (i.daysOverdue > 0) c.overdue = round2(c.overdue + i.dueAmount);
+    c.oldestDaysOverdue = Math.max(c.oldestDaysOverdue, i.daysOverdue);
+    c.bills += 1;
+    c.buckets[i.ageingBucket] = round2(c.buckets[i.ageingBucket] + i.dueAmount);
+  }
+  return { asOf: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), buckets: AGEING_BUCKETS, customers: out };
+}

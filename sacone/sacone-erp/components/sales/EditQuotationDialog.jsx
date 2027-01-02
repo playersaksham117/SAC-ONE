@@ -5,6 +5,7 @@ import { apiRequest } from '../../lib/api';
 import { gstMinus } from '../../lib/gst-entry';
 import { Alert, LoadingState, Modal } from '../ui';
 import ProductPicker from '../common/ProductPicker';
+import CustomerPicker from '../common/CustomerPicker';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -48,7 +49,7 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
           invoiceDiscount: q.invoiceDiscount || 0,
           customerPoNumber: q.customerPoNumber || '',
           customerPoDate: q.customerPoDate || '',
-          notes: q.notes || '',
+          notes: (q.customerNotes !== undefined ? q.customerNotes : q.notes) || '',
           termsConditions: q.termsConditions || '',
         });
       } catch (e) {
@@ -133,12 +134,10 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
       {!form ? (!error && <LoadingState />) : (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-sm sm:col-span-3"><span className="label">Customer</span>
-              <select className="input-field" value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
-                {!form.customerId && <option value="">Walk-in</option>}
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-              </select>
-            </label>
+            <div className="block text-sm sm:col-span-3"><span className="label">Customer</span>
+              <CustomerPicker customers={customers} value={form.customerId} onChange={(customerId) => setForm({ ...form, customerId })}
+                emptyLabel={form.customerId ? '' : 'Walk-in'} />
+            </div>
             <label className="block text-sm"><span className="label">Quotation date</span>
               <input type="date" className="input-field" value={form.quotationDate} onChange={(e) => setForm({ ...form, quotationDate: e.target.value })} />
             </label>
@@ -193,11 +192,11 @@ export default function EditQuotationDialog({ quotationId, onClose, onSaved }) {
               <input className="input-field" type="date" disabled={!form.customerPoNumber.trim()} value={form.customerPoDate} onChange={(e) => setForm({ ...form, customerPoDate: e.target.value })} />
             </label>
           </div>
-          <label className="block text-sm"><span className="label">Notes</span>
-            <input className="input-field" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          <label className="block text-sm"><span className="label">Notes (printed on the quotation)</span>
+            <textarea className="input-field" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </label>
-          <label className="block text-sm"><span className="label">Terms &amp; conditions</span>
-            <textarea className="input-field" rows={2} value={form.termsConditions} onChange={(e) => setForm({ ...form, termsConditions: e.target.value })} />
+          <label className="block text-sm"><span className="label">Terms &amp; conditions (one per line; blank = the firm&apos;s usual quotation terms)</span>
+            <textarea className="input-field" rows={4} value={form.termsConditions} onChange={(e) => setForm({ ...form, termsConditions: e.target.value })} />
           </label>
 
           <div className="flex flex-wrap justify-end gap-6 rounded-xl bg-slate-50 px-4 py-3 text-sm">

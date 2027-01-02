@@ -100,7 +100,7 @@ export default function ChangePasswordDialog({ onClose, forced = false, onChange
       <input
         id={key}
         className="input-field"
-        type={show ? 'text' : 'password'}
+        type={show ? 'text' : 'password'} data-keep-case
         autoComplete={autoComplete}
         value={form[key]}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })}

@@ -7,6 +7,7 @@ import { Platform, Share } from 'react-native';
 import { NativeDocumentShare } from '../../modules/document-share';
 import { isExpiredShareFile } from '../domain/share';
 import { printDocument } from '../lib/printDocument';
+import { canShareFiles, renderPdfOnce, shareFile } from '../lib/webPdf';
 
 /**
  * DocumentShareService: turns an already-rendered document into a temporary PDF in
@@ -80,6 +81,34 @@ export async function createPdf(html: string, page: PdfPage, fileName: string): 
   return pdf.uri;
 }
 
+/** Folder the user last saved a PDF to (Android), so the picker opens there next time. */
+let lastSaveFolder: string | undefined;
+
+/**
+ * Save a PDF onto the phone under `fileName`. Android: the system folder picker (Downloads,
+ * Documents …) opens at the folder used last; the file is written there. iOS: the share sheet,
+ * where "Save to Files" saves it. Returns where it went, or null when the user cancelled.
+ */
+export async function savePdfToDevice(html: string, page: PdfPage, fileName: string): Promise<string | null> {
+  const uri = await createPdf(html, page, fileName);
+  if (Platform.OS !== 'android') {
+    await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: fileName });
+    return null;
+  }
+  let folder: Directory;
+  try {
+    folder = await Directory.pickDirectoryAsync(lastSaveFolder);
+  } catch {
+    return null; // picker closed
+  }
+  if (!folder) return null;
+  lastSaveFolder = folder.uri;
+  const bytes = await new File(uri).bytes();
+  const target = folder.createFile(fileName.replace(/\.pdf$/i, ''), 'application/pdf');
+  target.write(bytes);
+  return `${decodeURIComponent(folder.uri).split(/[/:]/).filter(Boolean).pop() || 'the chosen folder'}/${fileName}`;
+}
+
 /** Open the native share sheet for a local PDF. */
 export async function sharePdf(fileUri: string, { message, title }: ShareOptions = {}): Promise<ShareResult> {
   if (!fileUri.startsWith(shareDir().uri)) throw new Error('Only documents prepared for sharing can be shared');
@@ -102,15 +131,25 @@ export async function sharePdf(fileUri: string, { message, title }: ShareOptions
   return { messageCopied };
 }
 
-/** Render + share in one step. On web (no local files) this falls back to the browser print / Save as PDF dialog. */
+/**
+ * Render + share in one step. Web: the computer's share window with the PDF attached where the
+ * browser has one (https or localhost), otherwise the browser print / Save as PDF dialog.
+ */
 export async function shareDocument(
   html: string, page: PdfPage, fileName: string, options: ShareOptions = {},
 ): Promise<ShareResult> {
   if (Platform.OS === 'web') {
+    if (canShareFiles()) {
+      const pdf = await renderPdfOnce(html, page.width < 500 ? 'A5' : 'A4');
+      if (await shareFile(pdf, fileName, { title: options.title, text: options.message }) === 'again') {
+        throw new Error('The PDF is ready. Press Share once more. If this keeps coming, use the WhatsApp or Gmail button.');
+      }
+      return { messageCopied: false };
+    }
     await printDocument({ html, width: page.width, height: page.height, margins: page.margins });
     return { messageCopied: false };
   }
   return sharePdf(await createPdf(html, page, fileName), options);
 }
 
-export const DocumentShareService = { createPdf, sharePdf, shareDocument, sweepSharedDocuments };
+export const DocumentShareService = { createPdf, sharePdf, shareDocument, savePdfToDevice, sweepSharedDocuments };

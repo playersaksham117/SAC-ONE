@@ -5,7 +5,9 @@ import { authService } from './index.js';
 
 /**
  * Profit / loss per sale: what each invoice earned over what its items cost to buy. Both sides are
- * before GST (GST is collected for the government, not profit) and nothing else is deducted.
+ * before GST (GST is collected for the government, not profit) and nothing else is deducted, except
+ * a quick bill, whose sale side is its full value with GST (bought at 90, sold at 100 + 18 GST = 118:
+ * profit 28).
  *
  * Sale side: the line's taxable value (after line and bill discounts) for the quantity the customer
  * kept (sold − returned). Cost side, per unit, chosen by `basis`:
@@ -13,6 +15,8 @@ import { authService } from './index.js';
  *   last   — the rate on the item's latest purchase bill up to the sale date
  *   master — the purchase price in the Product Master today
  * A cost typed on the bill line itself (services: what this job cost) always wins.
+ * A line with no cost at all (no cost on the line, no purchase bill, purchase price 0 in the
+ * Product Master) is counted at its own sale value: zero profit, not its whole price as profit.
  * A purchase-bill rate is the bill line's taxable value ÷ quantity. When an item has no purchase
  * bill up to the sale date, the Product Master price is used and the line is marked so.
  *
@@ -40,7 +44,8 @@ function saleLines({ dateFrom, dateTo, search }) {
   return getDatabase().prepare(`
     SELECT si.id, si.sale_id, s.invoice_number, s.created_at, c.name AS customer_name, c.is_walk_in,
            u.full_name AS staff_name, si.product_id, si.product_name, si.sku, si.quantity, si.quantity_returned,
-           si.taxable_amount, si.cost_amount, p.purchase_price AS master_price, COALESCE(p.item_type, 'goods') AS item_type
+           si.taxable_amount + CASE WHEN COALESCE(s.document_type, '') = 'quick_bill' THEN COALESCE(si.gst_amount, 0) ELSE 0 END AS taxable_amount,
+           si.cost_amount, p.purchase_price AS master_price, COALESCE(p.item_type, 'goods') AS item_type
     FROM pos_sale_items si
     JOIN pos_sales s ON s.id = si.sale_id
     LEFT JOIN products p ON p.id = si.product_id
@@ -112,7 +117,7 @@ function upTo(list, date) {
 }
 
 function unitCost(row, basis, history) {
-  if (row.cost_amount != null && Number(row.quantity) > 0) {
+  if (Number(row.cost_amount) > 0 && Number(row.quantity) > 0) {
     return { cost: Number(row.cost_amount) / Number(row.quantity), source: 'entered', note: 'cost entered on the bill' };
   }
   const master = Number(row.master_price || 0);
@@ -125,8 +130,8 @@ function unitCost(row, basis, history) {
     }
   }
   if (master > 0) return { cost: master, source: 'master', note: basis === 'master' ? null : 'no purchase bill yet' };
-  if (row.item_type === 'service') return { cost: 0, source: 'service', note: 'service cost not entered' };
-  return { cost: 0, source: 'none', note: 'no purchase rate' };
+  if (row.item_type === 'service') return { cost: null, source: 'service', note: 'service cost not entered: profit counted as 0' };
+  return { cost: null, source: 'none', note: 'no purchase rate: profit counted as 0' };
 }
 
 function sum(list, key) {
@@ -164,6 +169,8 @@ export const saleProfitService = {
       const c = unitCost(r, basis, history);
       const soldAt = Number(r.quantity) ? Number(r.taxable_amount) / Number(r.quantity) : 0;
       const revenue = round2(soldAt * kept);
+      // no known cost: cost = what it sold for, so the line adds no profit
+      if (c.cost == null) c.cost = soldAt;
       const cost = round2(c.cost * kept);
       invoices.get(r.sale_id).lines.push({
         id: r.id,
@@ -240,6 +247,8 @@ export const saleProfitService = {
         lossInvoices: all.filter((i) => i.netProfit < 0).length,
         lossAmount: round2(all.filter((i) => i.netProfit < 0).reduce((s, i) => s + i.netProfit, 0)),
         missingCostLines: all.flatMap((i) => i.lines).filter((l) => l.costSource === 'none').length,
+        // sale value of lines with no cost (service or goods): counted at zero profit
+        noCostRevenue: sum(all.flatMap((i) => i.lines).filter((l) => l.costSource === 'none' || l.costSource === 'service'), 'revenue'),
         serviceCostMissing: all.flatMap((i) => i.lines).filter((l) => l.costSource === 'service').length,
         masterPriceLines: basis === 'master' ? 0 : all.flatMap((i) => i.lines).filter((l) => l.costSource === 'master').length,
       },

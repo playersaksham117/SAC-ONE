@@ -35,6 +35,9 @@ const dateOnly = (d) => (d ? new Date(d).toLocaleDateString('en-IN') : '');
 
 const METHOD = { cash: 'Cash', upi: 'UPI', bank: 'Card / Bank', card: 'Card', credit: 'Credit (due)' };
 
+/** Name printed for a bill line: its SKU alone when the line was billed "SKU only", else the product name. */
+const lineName = (l) => (l.skuOnly && String(l.sku || '').trim() ? String(l.sku).trim() : l.productName);
+
 function companyAddress(company) {
   return [company?.addressLine1, company?.addressLine2, company?.city, company?.state, company?.postalCode]
     .filter(Boolean).map(esc).join(', ');
@@ -113,9 +116,9 @@ function classicLines(items, interState, startDate = null) {
     const gst = l.gstAmount != null ? Number(l.gstAmount) : r2(Number(l.lineTotal || 0) - taxable);
     const half = r2(gst / 2);
     return {
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, uom: l.unit || '', rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, uom: l.unit || '', rate: l.unitPrice,
       note: startDate ? lineNote(l, startDate) : (l.batchNumber ? `Batch ${l.batchNumber}` : ''),
-      desc: l.shortDescription || '',
+      desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       gross, disc: r2(gross - taxable), taxable, gstRate: Number(l.gstPercentage || 0),
       sgst: interState ? 0 : half, cgst: interState ? 0 : r2(gst - half), igst: interState ? r2(gst) : 0,
     };
@@ -174,8 +177,8 @@ function quickSaleDocument(sale, base) {
     ...base,
     inclusive: true,
     items: items.map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: inclRate(l),
-      note: lineNote(l, sale.createdAt), desc: l.shortDescription || '',
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: inclRate(l),
+      note: lineNote(l, sale.createdAt), desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       discount: inclDisc(l) ? money(inclDisc(l)) : null,
       taxable: null, gstRate: null, amount: l.lineTotal,
     })),
@@ -221,9 +224,9 @@ function gstSaleDocument(sale, customer) {
     partyFallback: 'Walk-in customer',
     sideBox: { label: 'Payment', rows: payments },
     items: (sale.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
       note: lineNote(l, sale.createdAt),
-      desc: l.shortDescription || '',
+      desc: l.skuOnly && String(l.sku || '').trim() ? '' : l.shortDescription || '',
       discount: l.discountAmount ? money(l.discountAmount) : null,
       taxable: l.taxableAmount, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
@@ -286,7 +289,7 @@ function saleClassic(sale, customer) {
 /** "INV/0012/26-27 dt 05/10/2026" — the original document a note refers to. */
 
 /** Quotation (GET /api/pos/quotations/:id): the invoice layouts, titled QUOTATION, without payment. */
-export function quotationDocument(quote) {
+export function quotationDocument(quote, invoice = {}) {
   const snap = quote.customerSnapshot || {};
   const customer = snap.name ? {
     phone: snap.phone, gstNumber: snap.gstNumber, address: snap.billingAddress, city: snap.billingCity,
@@ -295,6 +298,7 @@ export function quotationDocument(quote) {
   } : null;
   const asSale = {
     ...quote,
+    items: (quote.items || []).map((l) => ({ ...l, unit: l.unit || l.unitAbbreviation || '' })),
     invoiceNumber: quote.quotationNumber,
     createdAt: quote.quotationDate || quote.createdAt,
     customerName: snap.businessName || snap.name,
@@ -303,10 +307,13 @@ export function quotationDocument(quote) {
     payments: [],
     amountCredit: 0,
   };
+  asSale.notes = quote.customerNotes !== undefined ? quote.customerNotes : quote.notes;
+  const terms = quote.termsConditions || invoice.quotationTerms || invoice.terms || '';
   const base = saleDocument(asSale, customer);
   const valid = quote.validUntil ? dateOnly(quote.validUntil) : '';
   return {
     ...base,
+    items: base.items.map((l, i) => ({ ...l, unit: asSale.items[i]?.unit || '' })),
     title: 'QUOTATION',
     meta: [
       ['Quotation', quote.quotationNumber],
@@ -316,7 +323,9 @@ export function quotationDocument(quote) {
       ...(quote.createdByName ? [['Prepared by', quote.createdByName]] : []),
     ],
     sideBox: { label: 'Quotation', rows: valid ? [[`Valid until ${valid}`, quote.grandTotal]] : [] },
-    footer: quote.termsConditions || 'This is a quotation, not a tax invoice. Prices are subject to the validity shown.',
+    footer: 'Thank you for your enquiry.',
+    notes: asSale.notes || '',
+    terms,
     thanks: 'Thank you for your enquiry.',
     pay: null,
     classic: {
@@ -326,6 +335,7 @@ export function quotationDocument(quote) {
       memo: '',
       numberLabel: 'Quotation No.',
       extraRef: valid ? ['Valid until', valid] : null,
+      terms,
     },
   };
 }
@@ -356,7 +366,7 @@ export function creditNoteDocument(note, customer) {
     partyFallback: 'Walk-in customer',
     sideBox: { label: 'Settlement', rows: settlement },
     items: (note.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice, discount: null,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice, discount: null,
       taxable: l.taxableAmount, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
     totals: [['Taxable value', note.subtotal], ...gstRows(note), ...roundOffRows(note, note.subtotal), ['Credit note value', note.grandTotal, true]],
@@ -421,7 +431,7 @@ export function purchaseDocument(kind, doc, supplier) {
     partyFallback: '—',
     sideBox: side,
     items: (doc.items || []).map((l) => ({
-      name: l.productName, hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
+      name: lineName(l), hsn: l.hsnCode, qty: l.quantity, rate: l.unitPrice,
       discount: l.discountPercent ? `${l.discountPercent}%` : null,
       taxable: l.taxableAmount ?? null, gstRate: l.gstPercentage, amount: l.lineTotal,
     })),
@@ -515,6 +525,22 @@ function amountCell(value) {
   return value === null || value === undefined ? '' : (value < 0 ? `−${money(-value)}` : money(value));
 }
 
+/** Terms typed one per line, without a number typed in front (the print numbers them). */
+function termLines(text) {
+  return String(text || '').split(/\r?\n/).map((x) => x.trim().replace(/^\d{1,2}[.)]\s+/, '')).filter(Boolean);
+}
+
+/** Notes and numbered terms & conditions (quotations, Modern layout). */
+function notesTermsHtml(notes, terms) {
+  const list = termLines(terms);
+  const text = String(notes || '').trim();
+  if (!text && !list.length) return '';
+  return `<div class="nt">
+    ${text ? `<div class="box"><div class="label">Notes</div><div class="pre">${esc(text)}</div></div>` : ''}
+    ${list.length ? `<div class="box"><div class="label">Terms &amp; conditions</div>${list.map((x, i) => `<div class="term"><span>${i + 1}.</span><span>${esc(x)}</span></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+
 function thermalHtml(model, company, size, invoice = {}) {
   const narrow = size === '58mm';
   const rows = model.items.map((l) => `
@@ -546,6 +572,8 @@ function thermalHtml(model, company, size, invoice = {}) {
   ${model.sideBox?.rows.length ? `<hr><table>${model.sideBox.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${amountCell(v)}</td></tr>`).join('')}</table>` : ''}
   ${model.pay && bankerLines(invoice).length ? `<hr><div class="c muted">${bankerLines(invoice).map(esc).join('<br>')}</div>` : ''}
   ${upiQr(model, invoice, company, narrow ? 110 : 140)}
+  ${model.notes ? `<hr><div class="muted"><b>Notes</b><br><span style="white-space:pre-line">${esc(model.notes)}</span></div>` : ''}
+  ${termLines(model.terms).length ? `<hr><div class="muted"><b>Terms &amp; conditions</b>${termLines(model.terms).map((x, i) => `<div>${i + 1}. ${esc(x)}</div>`).join('')}</div>` : ''}
   ${model.thanks ? `<hr><div class="c muted">${esc(model.thanks)}</div>` : ''}
 </body></html>`;
 }
@@ -559,7 +587,7 @@ function sheetHtml(model, company, size, invoice = {}) {
     <tr>
       <td class="c">${i + 1}</td>
       <td>${esc(l.name)}${l.desc ? `<div style="font-weight:400;font-size:.9em">${esc(l.desc)}</div>` : ''}${l.hsn ? `<div class="muted">HSN ${esc(l.hsn)}</div>` : ''}${l.note ? `<div style="font-weight:400;font-size:.85em">${esc(l.note)}</div>` : ''}</td>
-      <td class="r">${qty(l.qty)}</td>
+      <td class="r">${qty(l.qty)}${l.unit ? ` ${esc(l.unit)}` : ''}</td>
       <td class="r">${money(l.rate)}</td>
       ${anyDiscount ? `<td class="r">${l.discount ? esc(l.discount) : '—'}</td>` : ''}
       ${showTaxable ? `<td class="r">${l.taxable !== null && l.taxable !== undefined ? money(l.taxable) : ''}</td>` : ''}
@@ -594,6 +622,8 @@ function sheetHtml(model, company, size, invoice = {}) {
   .cap{text-transform:capitalize}
   .bankbox{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;border:1px solid #ccc;border-radius:4px;padding:6px 8px;page-break-inside:avoid}
   .upi{text-align:center;font-size:${a5 ? 8 : 9.5}px;color:#333} .upi svg{display:block;margin:0 auto 2px}
+  .nt{display:flex;gap:12px;margin-top:10px;align-items:stretch} .nt .box{flex:1;min-width:0;border:1px solid #ccc;border-radius:4px;padding:6px 8px;overflow-wrap:anywhere;page-break-inside:avoid}
+  .nt .pre{white-space:pre-line} .nt .term{display:flex;gap:5px} .nt .term span:first-child{flex:none}
   @media print{.items th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style></head><body>
   <div class="head">
@@ -627,6 +657,7 @@ function sheetHtml(model, company, size, invoice = {}) {
     <div><div class="label">Our bankers</div>${bankerLines(invoice).map((l, i) => `<div${i === 0 ? ' class="b"' : ''}>${esc(l)}</div>`).join('')}</div>
     ${upiQr(model, invoice, company, a5 ? 78 : 96)}
   </div>` : ''}
+  ${notesTermsHtml(model.notes, model.terms)}
   <div class="foot">
     <div class="muted">${esc(model.footer)}</div>
     <div class="sign muted">For ${esc(company?.businessName || 'SACONE')}${signStamp(model, invoice, a5 ? 12 : 16) || '<br><br>'}Authorised signatory</div>
@@ -684,7 +715,7 @@ function classicHtml(model, company, size, invoice = {}) {
   <table class="tot">${qCols}<tr>
     <td colspan="3">TOTAL :</td><td class="r">${Number(t.qty).toFixed(3)}</td><td></td><td></td>${qDisc ? `<td class="r">${n2(t.disc)}</td>` : ''}<td class="r">${n2(t.amount)}</td></tr></table>` : '';
   const subTotal = q ? t.amount : t.taxable + t.sgst + t.cgst + t.igst;
-  const terms = String(invoice.terms || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const terms = termLines(c.terms !== undefined ? c.terms : invoice.terms);
   const bankers = bankerLines(invoice);
   const qr = upiQr(model, invoice, company, a5 ? 54 : 84);
   const signName = company?.businessName || 'SACONE';
@@ -780,7 +811,7 @@ function classicHtml(model, company, size, invoice = {}) {
       <div style="border-bottom:1px solid #000;padding:${a5 ? '1px 3px' : '2px 5px'}"><span class="lbl">Amount In Words :</span> <span class="b">${esc(amountInWords(t.net))}</span></div>
       <div style="padding:${a5 ? '1px 3px' : '2px 5px'};flex:1">
         <div class="b">Agent : ${esc(c.agent)}</div>
-        <div class="b u">Note:</div><div>${esc(c.note)}</div>
+        <div class="b u">Note:</div><div style="white-space:pre-line">${esc(c.note)}</div>
         ${invoice.declaration ? `<div class="c b" style="margin-top:${a5 ? 2 : 4}px">${esc(invoice.declaration)}</div>` : ''}
       </div>
       <div style="display:flex;border-top:1px solid #000">

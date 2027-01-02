@@ -3,7 +3,7 @@ import { AuthProvider } from '../lib/auth-context';
 
 export const metadata = {
   title: 'SACONE Owner',
-  description: 'CEO Dashboard and Income & Expense',
+  description: "The owner's own profit & loss, income and expenses",
   applicationName: 'SACONE Owner',
 };
 

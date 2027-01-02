@@ -2,7 +2,7 @@
   "name": "sacone-owner",
   "version": "1.0.0",
   "private": true,
-  "description": "SACONE Owner - CEO Dashboard and Income & Expense (separate web app)",
+  "description": "SACONE Owner - the owner's own profit & loss and income & expense books (separate from the ERP)",
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",

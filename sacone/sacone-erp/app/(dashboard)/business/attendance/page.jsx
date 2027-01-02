@@ -7,7 +7,7 @@ import { useAuth } from '../../../../lib/auth-context';
 import PageHeader, { Alert, LoadingState } from '../../../../components/ui';
 import { ModuleTabs, SectionCard } from '../../../../components/module-ui';
 import {
-  MonthPicker, STATUS, STATUS_ORDER, StatusChip, WEEKDAYS, hours, istMonth, monthLabel, time12, useWorkedMinutes,
+  MonthPicker, REGISTER_ORDER, STATUS, STATUS_ORDER, StatusChip, WEEKDAYS, hours, istMonth, monthLabel, time12, useWorkedMinutes, registerStatus,
 } from '../../../../components/attendance/attendance-shared';
 
 const istDay = (plus = 0) => new Date(Date.now() + 330 * 60000 + plus * 86400000).toISOString().slice(0, 10);
@@ -16,11 +16,10 @@ const announce = () => window.dispatchEvent(new Event('attendance-changed'));
 
 /* ───────────── My attendance ───────────── */
 
-function MyAttendance({ canPunch }) {
+function MyAttendance() {
   const [month, setMonth] = useState(istMonth());
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const worked = useWorkedMinutes(data?.today);
 
   const load = useCallback(async () => {
@@ -31,12 +30,6 @@ function MyAttendance({ canPunch }) {
     window.addEventListener('attendance-changed', load);
     return () => window.removeEventListener('attendance-changed', load);
   }, [load]);
-
-  const punch = async (action) => {
-    setBusy(true);
-    setError('');
-    try { await apiRequest(`/api/attendance/${action}`, { method: 'POST' }); announce(); } catch (err) { setError(err.message); } finally { setBusy(false); }
-  };
 
   if (!data) return error ? <Alert message={error} /> : <LoadingState />;
   const t = data.today;
@@ -60,13 +53,7 @@ function MyAttendance({ canPunch }) {
           </div>
           {t?.late && <div className="mt-3 text-xs font-medium text-amber-700">Late arrival (office opens {time12(data.settings.startTime)})</div>}
           {t && !t.checkIn && <div className="mt-3"><StatusChip status={t.status} /></div>}
-          {canPunch && (
-            <div className="mt-5">
-              {!t?.checkIn && <button type="button" disabled={busy} onClick={() => punch('check-in')} className="w-full rounded-xl bg-emerald-600 py-3 text-base font-semibold text-white shadow hover:bg-emerald-700">Check in</button>}
-              {t?.checkIn && !t.checkOut && <button type="button" disabled={busy} onClick={() => punch('check-out')} className="w-full rounded-xl bg-slate-900 py-3 text-base font-semibold text-white shadow hover:bg-slate-800">Check out</button>}
-              {t?.checkOut && <div className="rounded-xl bg-emerald-50 py-3 text-sm font-medium text-emerald-800">✓ Day complete · <StatusChip status={t.status} /></div>}
-            </div>
-          )}
+          {t?.checkOut && <div className="mt-5 rounded-xl bg-emerald-50 py-3 text-sm font-medium text-emerald-800">✓ Day complete · <StatusChip status={t.status} /></div>}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center text-sm">
           {[['Present', data.totals.present], ['Half days', data.totals.half_day], ['Leave', data.totals.leave], ['Absent', data.totals.absent], ['Late', data.totals.late], ['Hours', hours(data.totals.minutes)]].map(([label, value]) => (
@@ -117,7 +104,7 @@ function Register({ canEdit }) {
       const d = await apiRequest(`/api/attendance/register?date=${date}`);
       setData(d);
       setDraft(Object.fromEntries(d.rows.map((r) => [r.userId, {
-        status: r.record?.status || '', inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
+        status: registerStatus(r.record), inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
       }])));
     } catch (err) { setError(err.message); }
   }, [date]);
@@ -125,7 +112,7 @@ function Register({ canEdit }) {
   useLiveRefresh(() => { if (!saving && !dirty) load(); }, { tables: ['attendance'] });
 
   const original = useMemo(() => Object.fromEntries((data?.rows || []).map((r) => [r.userId, JSON.stringify({
-    status: r.record?.status || '', inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
+    status: registerStatus(r.record), inTime: r.record?.inTime || '', outTime: r.record?.outTime || '', note: r.record?.note || '',
   })])), [data]);
   const changed = Object.keys(draft).filter((id) => JSON.stringify(draft[id]) !== original[id]);
   const dirty = changed.length > 0;
@@ -143,7 +130,7 @@ function Register({ canEdit }) {
     } catch (err) { setError(err.message); } finally { setSaving(false); }
   };
 
-  const counts = STATUS_ORDER.map((s) => [s, Object.values(draft).filter((v) => v.status === s).length]);
+  const counts = REGISTER_ORDER.map((s) => [s, Object.values(draft).filter((v) => v.status === s).length]);
   const unmarked = Object.values(draft).filter((v) => !v.status).length;
 
   return (
@@ -186,12 +173,12 @@ function Register({ canEdit }) {
                     <tr key={r.userId} className={isChanged ? 'bg-amber-50/60' : ''}>
                       <td className="px-4 py-2.5">
                         <div className="font-medium text-slate-900">{r.fullName}</div>
-                        <div className="text-xs text-slate-500">{r.roleName}{r.record?.source === 'pos' ? ' · via SAC-POS' : r.record?.source === 'erp' ? ' · self check-in' : ''}{r.record?.late ? ' · late' : ''}</div>
+                        <div className="text-xs text-slate-500">{r.roleName}{{ pos: ' · via SAC-POS', erp: ' · self check-in', app: ' · Staff app', leave: ' · leave request', machine: ' · fingerprint machine' }[r.record?.source] || ''}{{ biometric: ' (fingerprint)', code: ' (manager code)', 'biometric+code': ' (fingerprint + code)' }[r.record?.inVerified] || ''}{r.record?.inLocation && <> · <a className="text-brand-600" target="_blank" rel="noreferrer" title={`Check-in location (±${r.record.inLocation.accuracy ?? '?'} m)`} href={`https://www.google.com/maps?q=${r.record.inLocation.lat},${r.record.inLocation.lng}`}>📍 map</a></>}{r.record?.late ? ' · late' : ''}</div>
                       </td>
                       <td className="px-4 py-2.5">
                         {canEdit ? (
                           <div className="flex gap-1">
-                            {STATUS_ORDER.map((s) => (
+                            {REGISTER_ORDER.map((s) => (
                               <button key={s} type="button" title={STATUS[s].label} onClick={() => set(r.userId, { status: v.status === s ? '' : s })}
                                 className={`min-w-[2.25rem] rounded-lg px-2 py-1 text-xs font-semibold ${v.status === s ? STATUS[s].cell : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
                                 {STATUS[s].short}
@@ -213,7 +200,7 @@ function Register({ canEdit }) {
           </div>
         </SectionCard>
       )}
-      {canEdit && <p className="text-xs text-slate-500">P Present · H Half day · A Absent · L Leave · Hol Holiday · Off Week off. Tap a status again to clear it. Changes are highlighted until saved.</p>}
+      {canEdit && <p className="text-xs text-slate-500">P Present · H Half day · A Absent · L Leave (paid) · LWP Leave without pay · Hol Holiday · Off Week off. Leave approved in Employees & Payroll is filled in here by itself. Tap a status again to clear it. Changes are highlighted until saved.</p>}
     </div>
   );
 }
@@ -343,9 +330,9 @@ export default function AttendancePage() {
   if (!tabs.length) return <Alert message="You do not have access to attendance." />;
   return (
     <>
-      <PageHeader title="Attendance" description="Staff check in and out from the ERP or SAC-POS; managers mark the daily register and see the monthly summary. Staff are the users in User Management." />
+      <PageHeader title="Attendance" description="Staff check in and out from SAC-POS or the SACONE Staff app; managers mark the daily register and see the monthly summary. Staff are the users in User Management." />
       <div className="mb-5"><ModuleTabs active={tab} onChange={setTab} tabs={tabs} /></div>
-      {tab === 'me' && <MyAttendance canPunch={checkPermission('attendance.self.create')} />}
+      {tab === 'me' && <MyAttendance />}
       {tab === 'register' && <Register canEdit={checkPermission('attendance.register.edit')} />}
       {tab === 'summary' && <Summary />}
       {tab === 'settings' && <AttendanceSettings canEdit={checkPermission('attendance.register.edit')} />}

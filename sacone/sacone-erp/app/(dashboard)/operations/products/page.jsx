@@ -556,8 +556,18 @@ export default function ProductsPage() {
     }
   }, []);
 
+  // opening stock (default warehouse), saved with the product
+  const [opening, setOpening] = useState({ qty: '', loaded: null, warehouse: '' });
+  const loadOpening = (productId) => {
+    setOpening({ qty: '', loaded: null, warehouse: '' });
+    apiRequest(`/api/opening-balances/product?id=${encodeURIComponent(productId || '')}`)
+      .then((o) => setOpening({ qty: productId ? String(o.openingQty ?? 0) : '', loaded: productId ? Number(o.openingQty || 0) : null, warehouse: o.warehouse?.name || '' }))
+      .catch(() => {});
+  };
+
   const openCreate = async () => {
     setEditing(null);
+    loadOpening(null);
     setSkuLocked(false);
     setShowAdvanced(false);
     setDuplicateProducts([]);
@@ -577,6 +587,7 @@ export default function ProductsPage() {
     try {
       const full = await apiRequest(`/api/products/${product.id}`);
       setEditing(full);
+      loadOpening(full.id);
       setSkuLocked(Boolean(full.skuLocked));
       setForm({
         name: full.name || '',
@@ -646,8 +657,12 @@ export default function ProductsPage() {
     setError('');
     setMessage('');
     try {
+      const openingQty = opening.qty === '' ? null : Number(opening.qty);
+      const openingChanged = form.itemType !== 'service' && openingQty !== null
+        && (editing ? opening.loaded !== null && Math.abs(openingQty - opening.loaded) > 1e-6 : openingQty > 0);
       const payload = {
         ...form,
+        ...(openingChanged ? { openingStock: { quantity: openingQty } } : {}),
         categoryId: form.categoryId || null,
         subCategoryId: form.subCategoryId || null,
         brandId: form.brandId || null,
@@ -1317,6 +1332,16 @@ export default function ProductsPage() {
                     <div>
                       <label className="label">Minimum Stock</label>
                       <input type="number" step="0.01" className="input-field" value={form.minimumStock} onChange={(e) => setForm({ ...form, minimumStock: e.target.value })} />
+                    </div>
+                    <div className="md:col-span-2 rounded-xl border border-slate-200 p-3" data-testid="product-opening">
+                      <label className="label">Opening stock{opening.warehouse ? ` · ${opening.warehouse}` : ''}</label>
+                      <input type="number" min="0" step="any" className="input-field max-w-xs" placeholder="0" value={opening.qty}
+                        onChange={(e) => setOpening((o) => ({ ...o, qty: e.target.value }))} data-testid="product-opening-qty" />
+                      <p className="mt-1 text-xs text-slate-500">
+                        {editing
+                          ? 'Stock you had before using SACONE. Changing it posts only the difference (firm admin); purchases and sales are not affected.'
+                          : 'Stock in hand now, before any purchase in SACONE. Valued at the purchase price above; added to the default warehouse when you save.'}
+                      </p>
                     </div>
                   </>
                 )}

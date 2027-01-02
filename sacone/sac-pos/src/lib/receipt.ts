@@ -3,12 +3,13 @@ import { formatPoDate, poLabel } from '../domain/po';
 import { bankerLines, hasUpi, qrSvg, upiPayUrl, type PayBank } from '../domain/upi';
 import { uploadedQr } from '../store/upiQr';
 import { Platform } from 'react-native';
-import type { CompanyInfo } from '../api/sacone';
+import type { CompanyInfo, DeliveryChallan } from '../api/sacone';
 import { formatNotes } from '../domain/cash';
 import { formatMoney, formatQty } from '../domain/money';
 import { invoiceShareMessage, shareFileName } from '../domain/share';
 import type { Quotation, Sale } from '../domain/types';
 import { DocumentShareService } from '../services/documentShare';
+import { downloadBlob, renderPdf } from './webPdf';
 import { signStampImages } from '../store/signStamp';
 import { lineNote, quoteNote } from '../domain/warranty';
 import { printDocument } from './printDocument';
@@ -54,11 +55,28 @@ const validRow = (sale: Sale, cls = '') => (isQuote(sale) && sale.validUntil
 const dueOf = (sale: Sale) => (!isQuote(sale) && sale.amountDue > 0.009 && sale.dueDate ? formatPoDate(sale.dueDate) : '');
 const dueRow = (sale: Sale, cls = '') => (dueOf(sale) ? `<tr><td${cls}>Due date</td><td class="b r">${esc(dueOf(sale))}</td></tr>` : '');
 
+/** Terms to print: a quotation's own, else the firm's usual quotation terms; a bill's invoice terms. */
+const termsFor = (sale: Sale, invoice: InvoiceSettings) => (isQuote(sale) ? sale.terms || invoice.quotationTerms || invoice.terms : invoice.terms) || '';
+/** Terms typed one per line, without a number typed in front (the print numbers them). */
+const termLines = (text: string) => text.split(/\r?\n/).map((x) => x.trim().replace(/^\d{1,2}[.)]\s+/, '')).filter(Boolean);
+
+/** Notes and numbered terms & conditions (quotations, Modern layout). */
+function notesTermsHtml(sale: Sale, invoice: InvoiceSettings): string {
+  if (!isQuote(sale)) return '';
+  const list = termLines(termsFor(sale, invoice));
+  const text = String(sale.notes || '').trim();
+  if (!text && !list.length) return '';
+  return `<div class="nt">
+    ${text ? `<div class="box"><div class="label">Notes</div><div class="pre">${esc(text)}</div></div>` : ''}
+    ${list.length ? `<div class="box"><div class="label">Terms &amp; conditions</div>${list.map((x, i) => `<div class="term"><span>${i + 1}.</span><span>${esc(x)}</span></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+
 /** A phone quotation shaped like a bill, so every layout can print it (no payments, no pay QR). */
 export function quotationForPrint(q: Quotation): Sale {
   return {
     id: q.id, number: q.number, createdAt: q.createdAt, userId: q.userId, userName: q.userName, customer: q.customer,
-    totals: q.totals, payments: [], amountPaid: 0, amountDue: 0, notes: q.notes, returned: {},
+    totals: q.totals, payments: [], amountPaid: 0, amountDue: 0, notes: q.notes, terms: q.terms, returned: {},
     serverNumber: q.serverNumber, sync: q.sync, docKind: 'quotation', validUntil: q.validUntil,
   } as Sale;
 }
@@ -102,6 +120,12 @@ function paymentRows(sale: Sale) {
   return pays + change + notes;
 }
 
+type PrintLine = Pick<Sale['totals']['lines'][number], 'name' | 'sku' | 'shortDescription' | 'skuOnly'>;
+/** The item as printed: its SKU alone when the line is set to "SKU only" (and has one). */
+export const printName = (l: PrintLine) => (l.skuOnly && l.sku?.trim() ? l.sku.trim() : l.name);
+/** The short description, left off a "SKU only" line. */
+const printDesc = (l: PrintLine) => (l.skuOnly && l.sku?.trim() ? null : l.shortDescription);
+
 /* ───────────── thermal receipt (58 / 80 mm) ───────────── */
 
 function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCode: string | undefined, size: '58mm' | '80mm', invoice: InvoiceSettings = {}) {
@@ -109,9 +133,9 @@ function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const narrow = size === '58mm';
   const quick = isQuick(sale);
   const rows = quick ? t.lines.map((l) => `
-    <tr><td colspan="2" class="name">${esc(l.name)}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
+    <tr><td colspan="2" class="name">${esc(printName(l))}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
     <tr><td>${formatQty(l.quantity)} × ${formatMoney(inclRate(l))}${inclDisc(l) ? ` −${formatMoney(inclDisc(l))}` : ''}</td><td class="r">${formatMoney(l.lineTotal)}</td></tr>`).join('') : t.lines.map((l) => `
-    <tr><td colspan="3" class="name">${esc(l.name)}${l.hsn && !narrow ? ` <span class="muted">HSN ${esc(l.hsn)}</span>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
+    <tr><td colspan="3" class="name">${esc(printName(l))}${l.hsn && !narrow ? ` <span class="muted">HSN ${esc(l.hsn)}</span>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td></tr>
     <tr><td>${formatQty(l.quantity)} × ${formatMoney(l.unitPrice)}${l.discountAmount ? ` −${formatMoney(l.discountAmount)}` : ''}</td>
         <td class="muted">${l.gstRate}%</td><td class="r">${formatMoney(l.lineTotal)}</td></tr>`).join('');
 
@@ -160,6 +184,8 @@ function thermalHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   ${isQuote(sale) ? '' : `<table>${paymentRows(sale)}</table>`}
   ${bankerLines(invoice.bank, invoice.bankDetails).length && upiQr(sale, company, invoice, 10) ? `<hr><div class="c muted">${bankerLines(invoice.bank, invoice.bankDetails).map(esc).join('<br>')}</div>` : ''}
   ${upiQr(sale, company, invoice, size === '58mm' ? 110 : 140)}
+  ${isQuote(sale) && String(sale.notes || '').trim() ? `<hr><div class="muted"><b>Notes</b><br><span style="white-space:pre-line">${esc(String(sale.notes).trim())}</span></div>` : ''}
+  ${isQuote(sale) && termLines(termsFor(sale, invoice)).length ? `<hr><div class="muted"><b>Terms &amp; conditions</b>${termLines(termsFor(sale, invoice)).map((x, i) => `<div>${i + 1}. ${esc(x)}</div>`).join('')}</div>` : ''}
   <hr><div class="c muted">Thank you! Visit again.</div>
 </body></html>`;
 }
@@ -174,7 +200,7 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
   const rows = quick ? t.lines.map((l, i) => `
     <tr>
       <td class="c">${i + 1}</td>
-      <td>${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
+      <td>${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
       <td class="r">${formatQty(l.quantity)} ${esc(l.unit || '')}</td>
       <td class="r">${formatMoney(inclRate(l))}</td>
       ${anyDiscount ? `<td class="r">${inclDisc(l) ? formatMoney(inclDisc(l)) : '—'}</td>` : ''}
@@ -182,7 +208,7 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
     </tr>`).join('') : t.lines.map((l, i) => `
     <tr>
       <td class="c">${i + 1}</td>
-      <td>${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${l.hsn ? `<div class="muted">HSN ${esc(l.hsn)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
+      <td>${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${l.hsn ? `<div class="muted">HSN ${esc(l.hsn)}</div>` : ''}${noteFor(sale, l) ? `<div class="muted" style="font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td>
       <td class="r">${formatQty(l.quantity)} ${esc(l.unit || '')}</td>
       <td class="r">${formatMoney(l.unitPrice)}</td>
       ${anyDiscount ? `<td class="r">${l.discountAmount ? formatMoney(l.discountAmount) : '—'}</td>` : ''}
@@ -213,6 +239,8 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
   .foot{margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;page-break-inside:avoid}
   .sign{border-top:1px solid #555;padding-top:4px;min-width:140px;text-align:center}
   .upi{text-align:center;font-size:9px;font-weight:700;margin-top:4px} .upi svg{display:block;margin:0 auto 2px}
+  .nt{display:flex;gap:12px;margin-top:10px;align-items:stretch} .nt .box{flex:1;min-width:0;border:1px solid #ccc;border-radius:4px;padding:6px 8px;overflow-wrap:anywhere;page-break-inside:avoid}
+  .nt .pre{white-space:pre-line} .nt .term{display:flex;gap:5px} .nt .term span:first-child{flex:none}
   .bankbox{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;border:1px solid #ccc;border-radius:4px;padding:6px 8px;page-break-inside:avoid}
 </style></head><body>
   <div class="head">
@@ -268,8 +296,9 @@ function sheetHtml(sale: Sale, company: CompanyInfo | null | undefined, deviceCo
     <div><div class="label">Our bankers</div>${bankerLines(invoice.bank, invoice.bankDetails).map((l, i) => `<div${i === 0 ? ' class="b"' : ''}>${esc(l)}</div>`).join('')}</div>
     ${upiQr(sale, company, invoice, a5 ? 78 : 96)}
   </div>` : ''}
+  ${notesTermsHtml(sale, invoice)}
   <div class="foot">
-    <div class="muted">Thank you for your business. This is a computer-generated invoice.</div>
+    <div class="muted">${isQuote(sale) ? 'Thank you for your enquiry.' : 'Thank you for your business. This is a computer-generated invoice.'}</div>
     <div class="sign muted">For ${esc(company?.businessName || 'SACONE')}${signStampHtml(invoice, size === 'A5' ? 12 : 16) || '<br><br>'}Authorised signatory</div>
   </div>
 </body></html>`;
@@ -290,6 +319,7 @@ export interface InvoiceSettings {
   copyLabel?: string;
   bankDetails?: string;
   terms?: string;
+  quotationTerms?: string;
   declaration?: string;
   bank?: PayBank | null;
   printUpiQr?: boolean;
@@ -428,13 +458,13 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const tr = sale.transport || {};
   const cols = '<colgroup><col style="width:4%"><col style="width:17%"><col style="width:7%"><col style="width:7%"><col style="width:5%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:8%"><col style="width:3.5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:6.5%"><col style="width:3.5%"><col style="width:7%"></colgroup>';
   const rows = lines.map((l, i) => `<tr>
-      <td class="c">${i + 1}</td><td class="b">${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
+      <td class="c">${i + 1}</td><td class="b">${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
       <td class="r">${l.quantity.toFixed(3)}</td><td>${esc(l.unit || '')}</td><td class="r b">${n2(l.unitPrice)}</td>
       <td class="r b">${n2(l.gross)}</td><td class="r">${blank(l.disc)}</td><td class="r b">${n2(l.taxableAmount)}</td>
       <td class="r">${l.sgst ? l.gstRate / 2 : ''}</td><td class="r">${blank(l.sgst)}</td>
       <td class="r">${l.cgst ? l.gstRate / 2 : ''}</td><td class="r">${blank(l.cgst)}</td>
       <td class="r">${l.igst ? l.gstRate : ''}</td><td class="r">${n2(l.igst)}</td></tr>`).join('');
-  const terms = String(invoice.terms || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const terms = termLines(termsFor(sale, invoice));
   const subTotal = sum('taxableAmount') + sum('sgst') + sum('cgst') + sum('igst');
   const pad = a5 ? '1px 3px 2px' : '2px 5px 4px';
   // Quick Bill: Sr, goods, HSN, qty, UOM, rate and amount with GST included (no tax columns)
@@ -442,7 +472,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
   const qDisc = quick && lines.some(inclDisc);
   const qCols = `<colgroup><col style="width:5%"><col style="width:${qDisc ? 39 : 47}%"><col style="width:9%"><col style="width:9%"><col style="width:6%"><col style="width:11%">${qDisc ? '<col style="width:8%">' : ''}<col style="width:13%"></colgroup>`;
   const qRows = lines.map((l, i) => `<tr>
-      <td class="c">${i + 1}</td><td class="b">${esc(l.name)}${l.shortDescription ? `<div style="font-weight:400;font-size:.9em">${esc(l.shortDescription)}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
+      <td class="c">${i + 1}</td><td class="b">${esc(printName(l))}${printDesc(l) ? `<div style="font-weight:400;font-size:.9em">${esc(printDesc(l))}</div>` : ''}${noteFor(sale, l) ? `<div style="font-weight:400;font-size:.85em">${esc(noteFor(sale, l))}</div>` : ''}</td><td>${esc(l.hsn || '')}</td>
       <td class="r">${l.quantity.toFixed(3)}</td><td>${esc(l.unit || '')}</td><td class="r b">${n2(inclRate(l))}</td>
       ${qDisc ? `<td class="r">${blank(inclDisc(l))}</td>` : ''}<td class="r b">${n2(l.lineTotal)}</td></tr>`).join('');
   const qTotal = r2(lines.reduce((x, l) => x + l.lineTotal, 0));
@@ -531,7 +561,7 @@ function classicHtml(sale: Sale, company: CompanyInfo | null | undefined, device
       <div style="border-bottom:1px solid #000;padding:${pad}"><span class="b">Amount In Words :</span> <span class="b">${esc(amountInWords(t.grandTotal))}</span></div>
       <div style="padding:${pad};flex:1">
         <div class="b">Agent : ${esc(sale.userName || '')}</div>
-        <div class="b u">Note:</div><div>${esc(sale.notes || '')}</div>
+        <div class="b u">Note:</div><div style="white-space:pre-line">${esc(sale.notes || '')}</div>
         ${invoice.declaration ? `<div class="c b" style="margin-top:${a5 ? 2 : 4}px">${esc(invoice.declaration)}</div>` : ''}
       </div>
       <div style="display:flex;border-top:1px solid #000">
@@ -582,16 +612,92 @@ export async function printBill(html: string, size: PaperSize) {
 }
 
 /** Open the PDF in the system viewer (Save as PDF / Save to Files). On web: browser "Save as PDF". */
-export async function savePdf(html: string, size: PdfSize, number: string) {
-  if (Platform.OS === 'web') return printDocument({ html, ...PAGE[size] });
-  return Print.printAsync({ uri: await DocumentShareService.createPdf(html, PAGE[size], shareFileName(number)) });
+/**
+ * Save PDF: the file itself, named by the document number ("Invoice-SE-0123-26-27.pdf",
+ * "Quotation-QT-0042.pdf"). Web: drawn in the browser and downloaded. Phone: saved to a folder
+ * the user picks (Android) or through the share sheet's Save to Files (iOS).
+ * Returns a short "saved to …" note, or null.
+ */
+export async function savePdf(html: string, size: PdfSize, number: string, label = 'Invoice'): Promise<string | null> {
+  const fileName = shareFileName(number, label);
+  if (Platform.OS === 'web') {
+    downloadBlob(await renderPdf(html, size), fileName);
+    return null;
+  }
+  return DocumentShareService.savePdfToDevice(html, PAGE[size], fileName);
 }
 
-/** Share the invoice PDF through the OS share sheet; the user picks the app and recipient. */
-export function shareInvoice(html: string, size: PdfSize, sale: Sale, deviceCode?: string) {
+/** Share the invoice (or quotation) PDF through the OS share sheet; the user picks the app and recipient. */
+export function shareInvoice(html: string, size: PdfSize, sale: Sale, deviceCode?: string, label = 'Invoice') {
   const number = billNumber(sale, deviceCode);
-  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(number), {
-    title: `Share invoice ${number}`,
-    message: invoiceShareMessage(number, sale.totals.grandTotal),
+  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(number, label), {
+    title: `Share ${label.toLowerCase()} ${number}`,
+    message: invoiceShareMessage(number, sale.totals.grandTotal, label),
+  });
+}
+
+/* ───────────── delivery challan ───────────── */
+
+/**
+ * Delivery challan: goods sent without a sale (on approval, job work, sample). No GST, no
+ * amount due: the value is for transport / insurance only. Sheet (A5 / A4) or receipt roll.
+ */
+export function challanHtml(ch: DeliveryChallan, company: CompanyInfo | null | undefined, size: PaperSize): string {
+  const sheet = isSheet(size);
+  const narrow = size === '58mm';
+  const date = new Date(`${ch.challanDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const party = [ch.partyName, ch.partyAddress, ch.partyPhone && `Ph ${ch.partyPhone}`, ch.partyGstin && `GSTIN ${ch.partyGstin}`].filter(Boolean) as string[];
+  const head = `
+  <h1>${esc(company?.businessName || 'SACONE')}</h1>
+  ${company?.address ? `<div class="c muted">${esc(company.address)}${company.city ? `, ${esc(company.city)}` : ''}${company.state ? `, ${esc(company.state)}` : ''}</div>` : ''}
+  ${company?.gstNumber ? `<div class="c muted">GSTIN ${esc(company.gstNumber)}</div>` : ''}
+  ${company?.phone ? `<div class="c muted">Ph ${esc(company.phone)}</div>` : ''}
+  <div class="title">DELIVERY CHALLAN</div>
+  <div class="c muted">${esc(ch.purposeLabel)} · not a sale</div>`;
+  const note = `<p class="muted">Goods sent ${esc(ch.purposeLabel.toLowerCase())}, not for sale. Value shown for transport / insurance only; no GST is charged on this challan.${ch.notes ? `<br>${esc(ch.notes)}` : ''}</p>`;
+  if (!sheet) {
+    const rows = ch.items.map((i) => `<tr><td colspan="2" class="name">${esc(i.productName)}${i.sku ? ` <span class="muted">(${esc(i.sku)})</span>` : ''}</td></tr>
+      <tr><td>${formatQty(i.quantity)} ${esc(i.unit || '')} × ${formatMoney(i.rate)}</td><td class="r">${formatMoney(i.value)}</td></tr>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><style>
+  body{font-family:-apple-system,Roboto,Arial,sans-serif;font-size:${narrow ? 10 : 12}px;color:#000;margin:0 auto;width:${size};padding:${narrow ? '2mm' : '3mm'}}
+  h1{font-size:${narrow ? 13 : 16}px;margin:0 0 2px;text-align:center} .c{text-align:center} .muted{color:#444;font-size:${narrow ? 9 : 11}px}
+  .title{text-align:center;font-weight:800;margin-top:6px;border-top:1px dashed #000;padding-top:6px}
+  table{width:100%;border-collapse:collapse} td{padding:1px 0;vertical-align:top} .r{text-align:right;white-space:nowrap}
+  .name{padding-top:5px;font-weight:600;word-break:break-word} hr{border:0;border-top:1px dashed #000;margin:6px 0}
+  .total td{font-weight:700;padding-top:3px}
+</style></head><body>${head}<hr>
+  <table><tr><td>Challan</td><td class="r">${esc(ch.challanNumber)}</td></tr><tr><td>Date</td><td class="r">${date}</td></tr>
+  ${ch.vehicleNumber ? `<tr><td>Vehicle</td><td class="r">${esc(ch.vehicleNumber)}</td></tr>` : ''}
+  <tr><td>To</td><td class="r" style="white-space:normal">${party.map(esc).join('<br>')}</td></tr></table><hr>
+  <table>${rows}</table><hr>
+  <table class="total"><tr><td>Qty ${formatQty(ch.totalQuantity)}</td><td class="r">Value ${formatMoney(ch.totalValue)}</td></tr></table>
+  ${note}<br><table><tr><td>Received by</td><td class="r">For ${esc(company?.businessName || '')}</td></tr></table><br><br></body></html>`;
+  }
+  const rows = ch.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.productName)}${i.sku ? `<div class="muted">${esc(i.sku)}</div>` : ''}${i.description ? `<div class="muted">${esc(i.description)}</div>` : ''}</td>
+    <td>${esc(i.hsnCode || '')}</td><td class="r">${formatQty(i.quantity)} ${esc(i.unit || '')}</td><td class="r">${formatMoney(i.rate)}</td><td class="r">${formatMoney(i.value)}</td></tr>`).join('');
+  const small = size === 'A5';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  @page{size:${size};margin:${small ? 8 : 12}mm}
+  body{font-family:-apple-system,Roboto,Arial,sans-serif;font-size:${small ? 10 : 12}px;color:#000;margin:0}
+  h1{font-size:${small ? 16 : 20}px;margin:0 0 2px;text-align:center} .c{text-align:center} .muted{color:#444;font-size:${small ? 9 : 11}px}
+  .title{text-align:center;font-weight:800;font-size:${small ? 13 : 15}px;margin-top:8px;letter-spacing:1px}
+  .box{display:flex;gap:10px;border:1px solid #000;margin-top:8px} .box>div{flex:1;padding:6px} .box>div+div{border-left:1px solid #000}
+  table.items{width:100%;border-collapse:collapse;margin-top:8px} .items th,.items td{border:1px solid #000;padding:4px;vertical-align:top;text-align:left} .items th{background:#eee}
+  .r{text-align:right!important;white-space:nowrap} .sign{display:flex;justify-content:space-between;margin-top:40px}
+</style></head><body>${head}
+  <div class="box"><div><b>To</b><br>${party.map(esc).join('<br>')}</div>
+  <div>Challan no. <b>${esc(ch.challanNumber)}</b><br>Date ${date}<br>Purpose ${esc(ch.purposeLabel)}${ch.vehicleNumber ? `<br>Vehicle ${esc(ch.vehicleNumber)}` : ''}</div></div>
+  <table class="items"><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Value</th></tr>${rows}
+  <tr><th colspan="3">Total</th><th class="r">${formatQty(ch.totalQuantity)}</th><th></th><th class="r">${formatMoney(ch.totalValue)}</th></tr></table>
+  ${note}
+  <div class="sign"><div>Received by (sign &amp; date)</div><div>For ${esc(company?.businessName || '')}<br><br><br>Authorised signatory</div></div>
+</body></html>`;
+}
+
+/** Share a delivery challan PDF through the OS share sheet. */
+export function shareChallan(html: string, size: PdfSize, ch: DeliveryChallan) {
+  return DocumentShareService.shareDocument(html, PAGE[size], shareFileName(ch.challanNumber, 'Challan'), {
+    title: `Share delivery challan ${ch.challanNumber}`,
+    message: `Delivery challan ${ch.challanNumber} | ${ch.purposeLabel} | Value ${formatMoney(ch.totalValue)}`,
   });
 }

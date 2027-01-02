@@ -4,8 +4,6 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import { useRouter, usePathname } from 'next/navigation';
 import {
   apiRequest,
-  getToken,
-  setToken,
   getStoredSession,
   setStoredSession,
   canAccess,
@@ -24,23 +22,15 @@ export function AuthProvider({ children }) {
   const router = useRouter();
   const pathname = usePathname();
 
+  // The sign-in is an httpOnly cookie the page cannot read: ask the API who we are.
   const refreshSession = useCallback(async () => {
-    const token = getToken();
-    if (!token) {
-      setSession(null);
-      setStoredSession(null);
-      setLoading(false);
-      return null;
-    }
-
     try {
       const data = await apiRequest('/api/auth/me');
-      const nextSession = { ...data, token };
+      const nextSession = { ...data };
       setSession(nextSession);
       setStoredSession(nextSession);
       return nextSession;
     } catch {
-      setToken(null);
       setSession(null);
       setStoredSession(null);
       return null;
@@ -74,7 +64,7 @@ export function AuthProvider({ children }) {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    setToken(data.token);
+    // The API set the session cookie; the reply carries no token.
     const nextSession = {
       user: data.user,
       permissions: data.permissions,
@@ -82,7 +72,6 @@ export function AuthProvider({ children }) {
       firm: data.firm,
       financialYear: data.financialYear,
       expiresAt: data.expiresAt,
-      token: data.token,
       mustChangePassword: Boolean(data.mustChangePassword),
       // Ask for the firm and financial year after every sign-in, even with one firm.
       pickFirm: true,
@@ -98,7 +87,6 @@ export function AuthProvider({ children }) {
     } catch {
       // ignore logout errors
     }
-    setToken(null);
     setSession(null);
     setStoredSession(null);
     router.replace('/login');
@@ -110,7 +98,7 @@ export function AuthProvider({ children }) {
       method: 'POST',
       body: JSON.stringify({ firmId, financialYear }),
     });
-    const nextSession = { ...data, token: getToken() };
+    const nextSession = { ...data };
     setSession(nextSession);
     setStoredSession(nextSession);
     return nextSession;

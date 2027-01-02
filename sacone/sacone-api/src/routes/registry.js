@@ -5,10 +5,12 @@
 import authRouter, { companyRouter, userRouter, roleRouter, auditRouter, firmRouter } from './index.js';
 import { categoryRouter, subCategoryRouter, brandRouter, unitRouter, productRouter } from './products.js';
 import { inventoryRouter } from './inventory.js';
+import { gstRouter } from './gst.js';
 import { warehouseRouter } from './warehouse.js';
 import { noteRouter } from './notes.js';
 import { posRouter, customerRouter, settingsRouter, supplierRouter, warrantyRouter } from './pos.js';
 import { ceoDashboardRouter } from './ceo-dashboard.js';
+import { ownerBooksRouter } from './owner-books.js';
 import { webstorePublicRouter, webstoreAdminRouter } from './webstore.js';
 import { exportRouter } from './export.js';
 import { migrationRouter } from './migration.js';
@@ -26,6 +28,7 @@ import { eventsRouter } from './events.js';
 import { openingBalanceRouter } from './opening-balances.js';
 import { sharedDocumentRouter } from './shared-documents.js';
 import { crmRouter, attendanceRouter } from './crm.js';
+import { hrRouter, meRouter } from './hr.js';
 
 export const ROUTES = [
   // Core & security
@@ -47,6 +50,7 @@ export const ROUTES = [
   ['/api/units', unitRouter],
   ['/api/products', productRouter],
   ['/api/inventory', inventoryRouter],
+  ['/api/gst', gstRouter],
   ['/api/opening-balances', openingBalanceRouter],
   ['/api/warehouses', warehouseRouter],
 
@@ -70,6 +74,8 @@ export const ROUTES = [
   ['/api/supplier-payment-vouchers', supplierPaymentVoucherRouter],
   ['/api/crm', crmRouter],
   ['/api/attendance', attendanceRouter],
+  ['/api/hr', hrRouter], // employees, leave, advances, payroll
+  ['/api/me', meRouter], // My Work: the signed-in user's own HR data
 
   // Finance, analytics
   ['/api/finance', financeRouter],
@@ -77,6 +83,7 @@ export const ROUTES = [
   ['/api/bank-import', bankImportRouter],
   ['/api/bank-transactions', bankTransactionRouter],
   ['/api/ceo-dashboard', ceoDashboardRouter],
+  ['/api/owner-books', ownerBooksRouter], // SACONE Owner's own books (separate database file)
 
   // Data platform
   ['/api/exports', exportRouter],

@@ -1,9 +1,10 @@
-import { withBuyerAddress } from '../../store/catalog';
+import { useCatalog, withBuyerAddress } from '../../store/catalog';
 import { Ionicons } from '@expo/vector-icons';
+import { openCashDrawer, useDrawerStatus } from '../../lib/cashDrawer';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
-import { invoiceWhatsAppText, whatsAppUrl } from '../../domain/share';
+import { documentMail, invoiceWhatsAppText, shareFileName, WEB_TEXT_MAX_LINES, whatsAppUrl } from '../../domain/share';
 import { normalizePhone } from '../../domain/validation';
 import { formatNotes } from '../../domain/cash';
 import { formatMoney, formatQty } from '../../domain/money';
@@ -16,6 +17,7 @@ import { useDevice } from '../../store/device';
 import { useLedger } from '../../store/ledger';
 import { useCan, useSession } from '../../store/session';
 import { notify } from '../../ui/dialogs';
+import { WebShareButtons } from '../../ui/WebShareButtons';
 import { DocSyncBadge } from '../../ui/SyncBadge';
 import { Banner, Button, Card, Chip, Divider, Empty, Header, KeyValue, Row, Screen, SectionTitle, Segmented, colors, font, space } from '../../ui/components';
 import { poLabel } from '../../domain/po';
@@ -25,6 +27,7 @@ const METHOD: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Card /
 
 export default function SaleDetail() {
   const { id, done } = useLocalSearchParams<{ id: string; done?: string }>();
+  const drawer = useDrawerStatus((s) => (id ? s.bySale[id] : undefined));
   const sale = useLedger((s) => s.sales.find((x) => x.id === id));
   const returns = useLedger((s) => s.returns);
   const info = useDevice((s) => s.info);
@@ -34,6 +37,7 @@ export default function SaleDetail() {
   const invoiceSettings = useDevice((s) => s.info?.settings.invoice);
   const [layout, setLayout] = usePref<Layout>('sacpos.invoiceLayout', invoiceSettings?.layout ?? 'classic', LAYOUTS.map((l) => l.value));
   const [sharing, setSharing] = useState(false);
+  const email = useCatalog((s) => (sale?.customer ? s.customers[sale.customer.id]?.email : null));
   const [captionCopied, setCaptionCopied] = useState(false);
   const [labelSize, setLabelSize] = usePref<string>('sacpos.warrantyLabelSize', labelSettingsFrom([{ key: 'label.size', value: info?.settings?.labels?.size }]).size, LABEL_SIZES.map((s) => s.value));
 
@@ -78,12 +82,10 @@ export default function SaleDetail() {
     }
   };
 
-  // WhatsApp text: invoice, date, customer, products with qty and amount (phone app only)
+  const shopName = info?.settings?.labels?.businessName || info?.company?.businessName;
+  // WhatsApp text: invoice, date, customer, products with qty and amount (phone app; web: WebShareButtons)
   const shareWhatsApp = async () => {
-    const text = invoiceWhatsAppText(
-      { ...sale, number },
-      info?.settings?.labels?.businessName || info?.company?.businessName,
-    );
+    const text = invoiceWhatsAppText({ ...sale, number }, shopName);
     try {
       await Linking.openURL(whatsAppUrl(text, normalizePhone(sale.customer?.phone)));
     } catch {
@@ -145,7 +147,15 @@ export default function SaleDetail() {
               testID="whatsapp-text"
             />
           ) : null}
-          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(() => savePdf(html(pdfSize), pdfSize, number))} />
+          <WebShareButtons
+            html={() => html(pdfSize)}
+            size={pdfSize}
+            fileName={shareFileName(number, 'Invoice')}
+            text={invoiceWhatsAppText({ ...sale, number }, shopName, { maxLines: WEB_TEXT_MAX_LINES })}
+            mobile={normalizePhone(sale.customer?.phone)}
+            mail={documentMail({ label: 'Invoice', number, date: sale.createdAt, amount: t.grandTotal, due: sale.amountDue, customerName: sale.customer?.name, to: email, shopName })}
+          />
+          <Button title="Save PDF" icon="document-outline" variant="secondary" style={{ marginTop: space.sm }} onPress={() => run(async () => { const where = await savePdf(html(pdfSize), pdfSize, number); if (where) notify('PDF saved', where); })} />
           {captionCopied ? (
             <Text style={{ color: colors.textMuted, fontSize: font.xs, marginTop: space.xs }}>
               Caption copied. Paste it in the chat if you want to add it to the PDF.
@@ -174,6 +184,19 @@ export default function SaleDetail() {
 
         <SectionTitle right={sale.origin ? null : <DocSyncBadge doc={sale} />}>Bill {sale.number}</SectionTitle>
         {sale.origin ? <Banner tone="info" messages={[sale.origin === 'erp' ? 'Made in SACONE ERP.' : 'Made on another SAC-POS terminal.']} /> : null}
+        {drawer?.state === 'opening' ? <Banner tone="info" messages={['Opening the cash drawer…']} /> : null}
+        {drawer?.state === 'opened' ? <Banner tone="success" messages={['Cash drawer opened.']} /> : null}
+        {drawer?.state === 'failed' ? (
+          <Banner tone="danger" title="Cash drawer did not open" messages={[drawer.error || 'Could not reach SACONE.']} />
+        ) : null}
+        {drawer?.state === 'failed' ? (
+          <Button
+            title="Try opening the drawer again"
+            icon="cash-outline"
+            variant="secondary"
+            onPress={() => void openCashDrawer(sale.id, { userId: sale.userId, reason: 'manual', billRef: sale.number })}
+          />
+        ) : null}
         {sale.syncError ? <Banner tone="danger" title="ERP could not post this bill" messages={[sale.syncError, 'A manager can fix and retry it in ERP → POS Devices & Sync → Sync inbox.']} /> : null}
         {sale.syncWarnings?.length ? <Banner tone="warning" messages={sale.syncWarnings} /> : null}
 

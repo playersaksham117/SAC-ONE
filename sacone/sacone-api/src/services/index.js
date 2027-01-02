@@ -7,7 +7,8 @@ import { repos } from '../repositories/index.js';
 import { getCoreDatabase } from '../database/connection.js';
 import { currentFirmId, runWithFirm } from '../database/context.js';
 import { firmService } from './firms.js';
-import { ensureFirmRoles, FIRM_ADMIN, GROUP_OWNER } from '../database/firm-identity.js';
+import { ensureFirmRoles, FIRM_ADMIN, GROUP_OWNER, STAFF_APP, isNoLoginEmail } from '../database/firm-identity.js';
+import { webApp } from '../core/session-cookie.js';
 import {
   assertNotLocked, recordFailure, clearFailures,
   passwordChangeRequired, requirePasswordChange, passwordChanged,
@@ -47,7 +48,7 @@ export class AuthService {
 
     assertNotLocked(email);
     const userRow = userRepo.findByEmailWithPassword(email);
-    if (!userRow || !userRow.is_active) {
+    if (!userRow || !userRow.is_active || isNoLoginEmail(userRow.email)) {
       recordFailure(email);
       throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
@@ -58,6 +59,10 @@ export class AuthService {
       throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
     clearFailures(email);
+    // Staff (App only): the SACONE Staff app signs in without X-Sacone-App; the ERP and Owner send it.
+    if (userRow.role_slug === STAFF_APP && webApp(req)) {
+      throw new AppError('This login is for the SACONE Staff app. Open the app on your phone to sign in.', 403, 'STAFF_APP_ONLY');
+    }
     // The setup password is printed in the docs: it has to be replaced before the ERP opens.
     if (String(password) === String(config.defaultAdmin?.password || '')) requirePasswordChange(userRow.id);
     return this.openSession(userRow, req, { firmId, financialYear });
@@ -272,7 +277,7 @@ export class UserService {
 
   list(actor) {
     authService.checkPermission(actor.permissions, 'core.users.view');
-    const users = userRepo.findAll({ includeInactive: true, firmId: this.#firm() });
+    const users = userRepo.findAll({ includeInactive: true, firmId: this.#firm() }).filter((u) => !isNoLoginEmail(u.email));
     const pins = Object.fromEntries(getCoreDatabase().prepare('SELECT user_id, login_id, pin_hash, pin_set_at FROM user_pos_pins').all()
       .map((r) => [r.user_id, { posLoginId: r.login_id || null, posPinSet: Boolean(r.pin_hash), posPinSetAt: r.pin_hash ? r.pin_set_at : null }]));
     return users.map((u) => ({ posLoginId: null, posPinSet: false, posPinSetAt: null, ...u, ...pins[u.id] }));

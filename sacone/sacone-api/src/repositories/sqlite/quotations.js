@@ -1,6 +1,18 @@
 import { getDatabase } from '../../database/connection.js';
 import { generateId, nowIso } from '../../core/utils.js';
 
+/** Notes as the customer sees them: without the "From <terminal> (POS1-Q1-0001)" mark a phone quotation carries. */
+const PHONE_MARK = /(?:^|\s*·\s*)(From [^·]*\([^()]*-Q[^()]*\))\s*$/;
+export function customerNotes(notes) {
+  return String(notes || '').replace(PHONE_MARK, '').trim() || null;
+}
+
+/** New notes for a saved quotation, keeping the terminal mark it already carries. */
+export function notesKeepingMark(notes, previous) {
+  const mark = String(previous || '').match(PHONE_MARK)?.[1];
+  return [customerNotes(notes), mark].filter(Boolean).join(' · ') || null;
+}
+
 function mapQuotation(row) {
   if (!row) return null;
   return {
@@ -24,6 +36,7 @@ function mapQuotation(row) {
     gstAmount: Number(row.gst_amount || 0),
     grandTotal: Number(row.grand_total || 0),
     notes: row.notes,
+    customerNotes: customerNotes(row.notes),
     termsConditions: row.terms_conditions,
     customerPoNumber: row.customer_po_number || null,
     customerPoDate: row.customer_po_date || null,
@@ -135,8 +148,13 @@ export class QuotationRepository {
   }
 
   listItems(quotationId) {
+    // Older quotations were saved without a unit: show the product's own.
     return getDatabase().prepare(`
-      SELECT * FROM pos_quotation_items WHERE quotation_id = ? ORDER BY sort_order ASC, product_name ASC
+      SELECT i.*, COALESCE(NULLIF(i.unit_abbreviation, ''), u.abbreviation, u.name) AS unit_abbreviation
+      FROM pos_quotation_items i
+      LEFT JOIN products p ON p.id = i.product_id
+      LEFT JOIN units u ON u.id = p.unit_id
+      WHERE i.quotation_id = ? ORDER BY i.sort_order ASC, i.product_name ASC
     `).all(quotationId).map(mapItem);
   }
 
@@ -308,7 +326,7 @@ export class QuotationRepository {
         header.igstAmount,
         header.gstAmount,
         header.grandTotal,
-        header.notes ?? existing.notes,
+        header.notes !== undefined ? header.notes : existing.notes,
         header.termsConditions ?? existing.termsConditions,
         snap.name,
         snap.businessName,

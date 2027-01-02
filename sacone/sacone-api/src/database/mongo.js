@@ -106,6 +106,8 @@ function hookShutdown() {
 }
 
 /** Startup-safe status (never throws). */
+const HEALTH_MONGO_TIMEOUT_MS = 2000;
+
 export async function getDatabaseHealth() {
   const sqlite = {
     driver: 'sqlite',
@@ -126,7 +128,13 @@ export async function getDatabaseHealth() {
 
   const mongo = getMongoConfigStatus();
   if (mongo.configured) {
-    const ping = await pingMongo();
+    // A MongoDB that stops answering (network change, PC woke from sleep) must not hold up /health:
+    // SAC-POS and the Staff app call it before they connect.
+    let timer;
+    const ping = await Promise.race([
+      pingMongo(),
+      new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, message: `MongoDB did not answer in ${HEALTH_MONGO_TIMEOUT_MS / 1000} s` }), HEALTH_MONGO_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
     mongo.connected = ping.ok;
     if (!ping.ok) mongo.error = ping.message;
   } else {
