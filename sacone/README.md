@@ -1,5 +1,7 @@
 # SACONE
 
+Developing on a Mac: see [MAC-SETUP.md](MAC-SETUP.md).
+
 Business management for Indian distributors and retailers: GST billing, stock, parties, banking and reports, with separate books per firm and Apr–Mar financial years.
 
 ## Structure
